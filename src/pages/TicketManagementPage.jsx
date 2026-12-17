@@ -183,7 +183,7 @@ export function TicketManagementPage() {
       </div>
 
       {/* Horizontal Filter Pills */}
-      <div className="inner-scroll flex gap-2 overflow-x-auto pb-1">
+      <div className="inner-scroll flex gap-2 overflow-x-auto">
         {tabs.map((tab) => (
           <button
             key={tab.key}
@@ -291,7 +291,7 @@ export function TicketManagementPage() {
           )}
         </div>
 
-        <div className="mt-3 flex items-center justify-between pt-1 text-xs font-semibold text-[#111315]">
+        <div className="mt-3 flex items-center justify-between border-t border-[#111315]/10 pt-3 text-xs font-semibold text-[#111315]">
           <span>
             {page}/{totalPages} &middot; {totalCount} total
           </span>

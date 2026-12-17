@@ -1,4 +1,4 @@
-# Midnight Gold NYE 2027 — Ticketing & QR Entry System
+# ECLIPSE 2027 — Ticketing & QR Entry System
 
 Mobile-first New Year Event Ticketing and QR-Based Entry Management System built with React, Vite, JavaScript, Tailwind CSS, and Supabase PostgreSQL/Auth.
 

@@ -9,14 +9,16 @@ export const SCAN_STATUS_FILTERS = [
   'WRONG_EVENT',
 ];
 
+function sanitizePostgrestSearch(input) {
+  return (input || '').trim().replace(/[,()]/g, '');
+}
+
 /**
- * Fetches paginated scan_logs with search & status/gate filtering for Admin Scan History.
- *
- * @param {{ page?: number, pageSize?: number, status?: string, gateId?: string, search?: string }} params
+ * Fetches paginated scan_logs with search & status/gate filtering.
  */
 export async function fetchScanLogsPage({
   page = 1,
-  pageSize = 25,
+  pageSize = 30,
   status = 'ALL',
   gateId = 'ALL',
   search = '',
@@ -45,10 +47,10 @@ export async function fetchScanLogsPage({
     query = query.eq('gate_id', gateId);
   }
 
-  const trimmed = search.trim();
-  if (trimmed) {
+  const safeSearch = sanitizePostgrestSearch(search);
+  if (safeSearch) {
     query = query.or(
-      `ticket_number.ilike.%${trimmed}%,scanner_email.ilike.%${trimmed}%,gate_id.ilike.%${trimmed}%`
+      `ticket_number.ilike.%${safeSearch}%,scanner_email.ilike.%${safeSearch}%,gate_id.ilike.%${safeSearch}%`
     );
   }
 
@@ -58,6 +60,23 @@ export async function fetchScanLogsPage({
   }
 
   return { logs: data ?? [], count: count ?? 0 };
+}
+
+/**
+ * Fetches tickets that triggered duplicate ALREADY_USED scans (scanned 2+ times).
+ */
+export async function fetchDuplicateScanSummary(eventCode = 'NY27') {
+  if (!supabase) return [];
+
+  const { data, error } = await supabase.rpc('get_duplicate_scan_summary', {
+    p_event_code: eventCode,
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return data ?? [];
 }
 
 /**
@@ -91,10 +110,10 @@ export async function fetchScanLogsForExport({
       query = query.eq('gate_id', gateId);
     }
 
-    const trimmed = search.trim();
-    if (trimmed) {
+    const safeSearch = sanitizePostgrestSearch(search);
+    if (safeSearch) {
       query = query.or(
-        `ticket_number.ilike.%${trimmed}%,scanner_email.ilike.%${trimmed}%,gate_id.ilike.%${trimmed}%`
+        `ticket_number.ilike.%${safeSearch}%,scanner_email.ilike.%${safeSearch}%,gate_id.ilike.%${safeSearch}%`
       );
     }
 
@@ -125,7 +144,7 @@ function escapeCsvCell(value) {
  */
 export function downloadScanLogsCsv(rows, fileName = 'NY27-Scan-History.csv') {
   const headers = [
-    'Ticket Number',
+    'Ticket Code',
     'Scan Status',
     'Scanned At',
     'Gate',

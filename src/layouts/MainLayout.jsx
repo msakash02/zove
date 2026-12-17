@@ -1,230 +1,186 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import {
-  History,
-  LayoutDashboard,
-  ListChecks,
-  LogOut,
-  Menu,
-  QrCode,
-  Shield,
-  TicketPlus,
-  X,
-} from 'lucide-react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
+import { MotionConfig, animate, motion, useMotionValue } from 'framer-motion';
+import { NavLink, useLocation } from 'react-router-dom';
+import { History, ListChecks, LogOut, QrCode, TicketPlus } from 'lucide-react';
 import logoUrl from '@/assets/logo.svg';
-import { Button } from '@/components/ui/Button';
-import { Container } from '@/components/ui/Container';
 import { useAuth } from '@/hooks/useAuth';
-import { EVENT_INFO } from '@/utils/eventConfig';
 
-const NAV_LINKS = [
-  { label: 'Highlights', href: '/#highlights' },
-  { label: 'Passes', href: '/#passes' },
-  { label: 'Entry Rules', href: '/#guidelines' },
-  { label: 'Contact', href: '/#contact' },
+const ADMIN_DOCK_ITEMS = [
+  { to: '/admin', label: 'Passes', icon: TicketPlus, exact: true },
+  { to: '/admin/tickets', label: 'Tickets', icon: ListChecks, exact: false },
+  { to: '/scanner', label: 'Scan', icon: QrCode, exact: false },
+  { to: '/admin/scans', label: 'History', icon: History, exact: false },
 ];
 
+const CIRCLE_SIZE = 44;
+
 /**
- * Mobile-first site shell with role-aware staff navigation.
+ * Mobile-first pastel bento shell:
+ * - Header & bottom dock remain mounted when /scanner sheet slides up above them.
+ * - Sleek h-14 pill dock with outside-top white circle flowing smoothly via MotionValue.
  */
 export function MainLayout({ children }) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const { isAuthenticated, isAdmin, signOut } = useAuth();
+  const { isAuthenticated, isAdmin, staff, signOut } = useAuth();
+  const location = useLocation();
+  const dockRef = useRef(null);
+  const tabRefs = useRef([]);
+  const hasMeasuredRef = useRef(false);
+  const circleX = useMotionValue(0);
 
-  const closeMenu = () => setMenuOpen(false);
+  const activeIndex = Math.max(
+    0,
+    ADMIN_DOCK_ITEMS.findIndex((item) =>
+      item.exact ? location.pathname === item.to : location.pathname.startsWith(item.to)
+    )
+  );
 
-  const handleSignOut = async () => {
-    closeMenu();
-    await signOut();
-  };
+  const updateCirclePosition = useCallback(
+    (immediate = false) => {
+      const dockEl = dockRef.current;
+      const tabEl = tabRefs.current[activeIndex];
+      if (!dockEl || !tabEl) return;
+
+      const dockRect = dockEl.getBoundingClientRect();
+      const tabRect = tabEl.getBoundingClientRect();
+      const targetX = tabRect.left - dockRect.left + tabRect.width / 2 - CIRCLE_SIZE / 2;
+
+      if (immediate || !hasMeasuredRef.current) {
+        circleX.set(targetX);
+        hasMeasuredRef.current = true;
+      } else {
+        animate(circleX, targetX, {
+          type: 'spring',
+          stiffness: 175,
+          damping: 22,
+          mass: 0.9,
+        });
+      }
+    },
+    [activeIndex, circleX]
+  );
+
+  useLayoutEffect(() => {
+    if (!isAuthenticated || !isAdmin) {
+      hasMeasuredRef.current = false;
+      return undefined;
+    }
+
+    updateCirclePosition(false);
+
+    const handleResize = () => updateCirclePosition(true);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [isAuthenticated, isAdmin, updateCirclePosition]);
+
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-[#EAE6DA] text-[#111315]">
+        <main className="mx-auto min-h-screen w-full max-w-[460px] bg-[#F7F5EE]">
+          {children}
+        </main>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0C1015] text-white">
-      <header className="sticky top-0 z-40 border-b border-[#434240] bg-[#0C1015]/95">
-        <Container className="flex h-16 items-center justify-between gap-3">
-          <Link
-            to="/"
-            onClick={closeMenu}
-            className="flex items-center gap-2.5 text-base font-bold tracking-tight text-white sm:text-lg"
-          >
-            <img src={logoUrl} alt="Zova NYE emblem" className="h-9 w-9 rounded-lg" />
-            <span>{EVENT_INFO.brandName}</span>
-          </Link>
-
-          <nav aria-label="Primary" className="hidden items-center gap-6 lg:flex">
-            {NAV_LINKS.map((item) => (
-              <a
-                key={item.href}
-                href={item.href}
-                className="text-sm font-medium text-[#A6A6A6] transition-colors hover:text-white"
-              >
-                {item.label}
-              </a>
-            ))}
-          </nav>
-
-          <div className="hidden items-center gap-2 md:flex">
-            {isAuthenticated ? (
-              <>
-                {isAdmin ? (
-                  <>
-                    <Button to="/admin" variant="secondary" size="sm">
-                      <LayoutDashboard className="h-4 w-4 text-[#D4AF37]" />
-                      Dashboard
-                    </Button>
-                    <Button to="/admin/generate" variant="secondary" size="sm">
-                      <TicketPlus className="h-4 w-4 text-[#D4AF37]" />
-                      Generate
-                    </Button>
-                    <Button to="/admin/tickets" variant="secondary" size="sm">
-                      <ListChecks className="h-4 w-4 text-[#D4AF37]" />
-                      Tickets
-                    </Button>
-                    <Button to="/admin/scans" variant="secondary" size="sm">
-                      <History className="h-4 w-4 text-[#D4AF37]" />
-                      Scans
-                    </Button>
-                  </>
-                ) : null}
-                <Button to="/scanner" variant="secondary" size="sm">
-                  <QrCode className="h-4 w-4 text-[#D4AF37]" />
-                  Scanner
-                </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={handleSignOut}>
-                  <LogOut className="h-4 w-4" />
-                  Sign Out
-                </Button>
-              </>
-            ) : (
-              <Button to="/login" variant="secondary" size="sm">
-                <Shield className="h-4 w-4 text-[#D4AF37]" />
-                Staff Login
-              </Button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            aria-expanded={menuOpen}
-            aria-label="Toggle navigation menu"
-            className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#434240] bg-[#202020] text-white md:hidden"
-          >
-            {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
-        </Container>
-
-        {menuOpen ? (
-          <div className="border-t border-[#434240] bg-[#0C1015] md:hidden">
-            <Container className="flex flex-col gap-2 py-4">
-              {NAV_LINKS.map((item) => (
-                <a
-                  key={item.href}
-                  href={item.href}
-                  onClick={closeMenu}
-                  className="flex min-h-11 items-center rounded-xl px-3 text-sm font-medium text-[#A6A6A6] hover:bg-[#202020] hover:text-white"
-                >
-                  {item.label}
-                </a>
-              ))}
-
-              {isAuthenticated ? (
-                <div className="mt-2 flex flex-col gap-2 border-t border-[#434240] pt-3">
-                  {isAdmin ? (
-                    <>
-                      <Button to="/admin" variant="primary" onClick={closeMenu} className="w-full">
-                        <LayoutDashboard className="h-4 w-4" />
-                        Admin Dashboard
-                      </Button>
-                      <Button
-                        to="/admin/generate"
-                        variant="secondary"
-                        onClick={closeMenu}
-                        className="w-full"
-                      >
-                        <TicketPlus className="h-4 w-4 text-[#D4AF37]" />
-                        Generate &amp; PDF
-                      </Button>
-                      <Button
-                        to="/admin/tickets"
-                        variant="secondary"
-                        onClick={closeMenu}
-                        className="w-full"
-                      >
-                        <ListChecks className="h-4 w-4 text-[#D4AF37]" />
-                        Manage Tickets
-                      </Button>
-                      <Button
-                        to="/admin/scans"
-                        variant="secondary"
-                        onClick={closeMenu}
-                        className="w-full"
-                      >
-                        <History className="h-4 w-4 text-[#D4AF37]" />
-                        Scan History
-                      </Button>
-                    </>
-                  ) : null}
-                  <Button to="/scanner" variant="secondary" onClick={closeMenu} className="w-full">
-                    <QrCode className="h-4 w-4 text-[#D4AF37]" />
-                    Gate Scanner
-                  </Button>
-                  <Button type="button" variant="outline" onClick={handleSignOut} className="w-full">
-                    <LogOut className="h-4 w-4" />
-                    Sign Out
-                  </Button>
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen bg-[#EAE6DA] text-[#111315]">
+        <div className="mx-auto flex min-h-screen w-full max-w-[460px] flex-col bg-[#F7F5EE] shadow-sm">
+          {/* Top Greeting Header */}
+          <header className="sticky top-0 z-30 bg-[#F7F5EE]/95 px-4 pt-4 pb-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E2DFD3] bg-[#F6DC74]">
+                  <img src={logoUrl} alt="ECLIPSE 2027" className="h-6 w-6 rounded-full" />
                 </div>
-              ) : (
-                <Button
-                  to="/login"
-                  variant="primary"
-                  onClick={closeMenu}
-                  className="mt-2 w-full"
-                >
-                  <Shield className="h-4 w-4" />
-                  Staff Login
-                </Button>
-              )}
-            </Container>
-          </div>
-        ) : null}
-      </header>
+                <div className="leading-tight">
+                  <p className="text-sm font-bold text-[#111315]">
+                    Hello, {staff?.full_name || 'Staff'}!
+                  </p>
+                  <p className="text-[11px] font-medium text-[#5E5D58]">
+                    {isAdmin
+                      ? 'ECLIPSE 2027 • Admin'
+                      : `ECLIPSE 2027 • ${staff?.gate_id || 'GATE-A'}`}
+                  </p>
+                </div>
+              </div>
 
-      <main className="flex-1">{children}</main>
-
-      <footer className="border-t border-[#434240] bg-[#030302]">
-        <Container className="py-10">
-          <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-semibold text-white">
-                {EVENT_INFO.eventName}
-              </p>
-              <p className="mt-1 text-xs text-[#A6A6A6]">
-                {EVENT_INFO.date} &bull; {EVENT_INFO.venueName}
-              </p>
+              <button
+                type="button"
+                onClick={signOut}
+                aria-label="Sign out"
+                title="Sign out"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#E2DFD3] bg-white text-[#5E5D58] transition-colors hover:text-[#111315]"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
             </div>
+          </header>
 
-            <div className="flex flex-wrap items-center gap-5 text-xs text-[#A6A6A6]">
-              <a href="/#passes" className="hover:text-white">
-                Ticket Info
-              </a>
-              <a href="/#contact" className="hover:text-white">
-                Contact
-              </a>
-              <Link to="/login" className="hover:text-white">
-                Staff Login
-              </Link>
-              <Link to="/staff" className="hover:text-white">
-                Connection Check
-              </Link>
-            </div>
-          </div>
+          <main className={`flex-1 px-4 ${isAdmin ? 'pb-24' : 'pb-8'}`}>{children}</main>
 
-          <div className="mt-6 border-t border-[#434240] pt-5 text-xs text-[#A6A6A6]">
-            &copy; 2026 {EVENT_INFO.brandName}. QR-Verified Event Entry System.
-          </div>
-        </Container>
-      </footer>
-    </div>
+          {/* Compact 56px Floating Pill Dock with Flowing Outside-Top White Circle */}
+          {isAdmin ? (
+            <nav
+              aria-label="App Navigation"
+              className="fixed inset-x-0 bottom-4 z-30 mx-auto w-[calc(100%-2rem)] max-w-[428px] pb-[env(safe-area-inset-bottom)]"
+            >
+              <div
+                ref={dockRef}
+                className="relative h-14 rounded-full bg-[#111315] px-2 shadow-xl"
+              >
+                <motion.div
+                  style={{ x: circleX }}
+                  className="pointer-events-none absolute -top-[14px] left-0 h-11 w-11 rounded-full border-[3px] border-[#F7F5EE] bg-white shadow-md"
+                />
+
+                <div className="relative z-10 grid h-full grid-cols-4">
+                  {ADMIN_DOCK_ITEMS.map((item, idx) => {
+                    const Icon = item.icon;
+                    const isActive = idx === activeIndex;
+
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        end={item.exact}
+                        ref={(el) => {
+                          tabRefs.current[idx] = el;
+                        }}
+                        aria-label={item.label}
+                        className="flex h-full flex-col items-center justify-end pb-1.5"
+                      >
+                        <motion.span
+                          initial={false}
+                          animate={{ y: isActive ? -16 : 0 }}
+                          transition={{
+                            type: 'spring',
+                            stiffness: 210,
+                            damping: 22,
+                          }}
+                          className={`mb-1 flex h-6 w-6 items-center justify-center transition-colors duration-200 ${
+                            isActive ? 'text-[#111315]' : 'text-[#9CA3AF]'
+                          }`}
+                        >
+                          <Icon className="h-[19px] w-[19px]" />
+                        </motion.span>
+
+                        <span
+                          className={`text-[10px] leading-none font-semibold transition-colors duration-200 ${
+                            isActive ? 'text-white' : 'text-[#9CA3AF]'
+                          }`}
+                        >
+                          {item.label}
+                        </span>
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              </div>
+            </nav>
+          ) : null}
+        </div>
+      </div>
+    </MotionConfig>
   );
 }

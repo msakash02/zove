@@ -1,10 +1,10 @@
 import { cn } from '@/utils/cn';
 
 const TONE_CLASSES = {
-  gold: 'border-[#D4AF37]/40 bg-[#D4AF37]/10 text-[#E6C15A]',
-  neutral: 'border-[#434240] bg-[#202020] text-[#A6A6A6]',
-  approved: 'border-green-500/40 bg-green-600/15 text-green-400',
-  duplicate: 'border-red-500/40 bg-red-600/15 text-red-400',
+  gold: 'border-[#E2DFD3] bg-[#F6DC74] text-[#111315]',
+  neutral: 'border-[#E2DFD3] bg-white text-[#5E5D58]',
+  approved: 'border-green-600/30 bg-[#16A34A]/15 text-[#15803D]',
+  duplicate: 'border-red-600/30 bg-[#DC2626]/15 text-[#B91C1C]',
 };
 
 /**

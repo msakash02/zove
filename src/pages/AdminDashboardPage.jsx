@@ -1,262 +1,471 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  Activity,
   ArrowRight,
-  Ban,
   CheckCircle2,
+  Download,
+  FileDown,
   History,
   ListChecks,
-  LogOut,
-  QrCode,
+  Loader2,
   RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  Ticket,
-  TicketCheck,
   TicketPlus,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Card, CardDescription, CardTitle } from '@/components/ui/Card';
-import { Container } from '@/components/ui/Container';
-import { useAuth } from '@/hooks/useAuth';
 import { useDashboardStats } from '@/hooks/useDashboardStats';
-import { fetchScanLogsPage } from '@/services/scanHistoryService';
+import {
+  fetchTicketsForExport,
+  generateTicketBatch,
+  TICKET_CATEGORIES,
+} from '@/services/ticketService';
+
+const BATCH_OPTIONS = [
+  { label: '50', value: 50 },
+  { label: '100', value: 100 },
+  { label: 'All', value: 'ALL' },
+];
+
+const PDF_RANGES = [
+  { label: 'All Issued (1–500)', start: 1, end: 500 },
+  { label: 'Batch 1–100', start: 1, end: 100 },
+  { label: 'Batch 101–200', start: 101, end: 200 },
+  { label: 'Batch 201–300', start: 201, end: 300 },
+  { label: 'Batch 301–400', start: 301, end: 400 },
+  { label: 'Batch 401–500', start: 401, end: 500 },
+];
 
 /**
- * Live Admin Dashboard showing real-time Supabase ticket & scan statistics.
+ * Pastel Bento Admin Dashboard matching reference layout.
  */
 export function AdminDashboardPage() {
-  const { staff, signOut } = useAuth();
-  const { stats, loading, refreshing, error, realtimeStatus, refresh } =
-    useDashboardStats('NY27');
-  const [recentScans, setRecentScans] = useState([]);
+  const { stats, loading, refreshing, error, refresh } = useDashboardStats('NY27');
+
+  const [category, setCategory] = useState(TICKET_CATEGORIES[0]);
+  const [batchChoice, setBatchChoice] = useState(100);
+  const [generating, setGenerating] = useState(false);
+  const [batchStatus, setBatchStatus] = useState('');
+  const [genError, setGenError] = useState('');
+  const [lastBatchResult, setLastBatchResult] = useState(null);
+
+  const [pdfRangeIndex, setPdfRangeIndex] = useState(0);
+  const [pdfIncludeUsed, setPdfIncludeUsed] = useState(false);
+  const [pdfExporting, setPdfExporting] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState('');
+  const [pdfError, setPdfError] = useState('');
+  const [readyPdf, setReadyPdf] = useState(null);
+  const activeBlobUrlRef = useRef(null);
 
   useEffect(() => {
-    let active = true;
-    fetchScanLogsPage({ page: 1, pageSize: 5 })
-      .then((res) => {
-        if (active) setRecentScans(res.logs);
-      })
-      .catch(() => {});
     return () => {
-      active = false;
+      if (activeBlobUrlRef.current) {
+        URL.revokeObjectURL(activeBlobUrlRef.current);
+      }
     };
-  }, [stats?.total_scan_events]);
+  }, []);
 
+  const eventId = stats?.event?.id;
   const maxTickets = stats?.event?.max_tickets ?? 500;
   const totalGenerated = stats?.total_generated ?? 0;
+  const remainingCapacity = stats?.remaining_capacity ?? maxTickets;
+  const isComplete = totalGenerated >= maxTickets;
   const progressPct = Math.min(Math.round((totalGenerated / maxTickets) * 100), 100);
 
-  const statCards = [
-    {
-      label: 'Total Tickets Generated',
-      value: stats ? `${stats.total_generated} / ${maxTickets}` : '—',
-      icon: Ticket,
-      tone: 'text-[#D4AF37]',
-    },
-    {
-      label: 'Total Tickets Used',
-      value: stats ? stats.total_used : '—',
-      icon: TicketCheck,
-      tone: 'text-green-400',
-    },
-    {
-      label: 'Total Tickets Unused',
-      value: stats ? stats.total_unused : '—',
-      icon: TicketPlus,
-      tone: 'text-white',
-    },
-    {
-      label: 'Total Cancelled Tickets',
-      value: stats ? stats.total_cancelled : '—',
-      icon: Ban,
-      tone: 'text-[#A6A6A6]',
-    },
-    {
-      label: 'Successful Entries',
-      value: stats ? stats.total_successful_entries : '—',
-      icon: CheckCircle2,
-      tone: 'text-green-400',
-    },
-    {
-      label: 'Duplicate Scan Attempts',
-      value: stats ? stats.total_duplicate_attempts : '—',
-      icon: ShieldAlert,
-      tone: 'text-red-400',
-    },
-  ];
+  const ringRadius = 26;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference - (progressPct / 100) * ringCircumference;
+
+  const handleGenerate = async () => {
+    if (generating || isComplete) return;
+    setGenError('');
+    setLastBatchResult(null);
+    setGenerating(true);
+
+    try {
+      if (batchChoice === 'ALL') {
+        let remaining = remainingCapacity;
+        let added = 0;
+        let batchNum = 1;
+        const totalBatches = Math.ceil(remaining / 100);
+
+        while (remaining > 0) {
+          const size = Math.min(100, remaining);
+          setBatchStatus(`Batch ${batchNum}/${totalBatches} (${size})...`);
+          const res = await generateTicketBatch({
+            eventCode: 'NY27',
+            batchSize: size,
+            category,
+          });
+          if (!res || res.generated_count === 0) break;
+          added += res.generated_count;
+          remaining = res.remaining_capacity;
+          batchNum += 1;
+        }
+        setLastBatchResult({ generated_count: added });
+      } else {
+        const size = Math.min(Number(batchChoice), remainingCapacity);
+        setBatchStatus(`Creating ${size} passes...`);
+        const res = await generateTicketBatch({
+          eventCode: 'NY27',
+          batchSize: size,
+          category,
+        });
+        setLastBatchResult(res);
+      }
+
+      await refresh();
+    } catch (err) {
+      setGenError(err instanceof Error ? err.message : 'Generation failed.');
+      await refresh();
+    } finally {
+      setBatchStatus('');
+      setGenerating(false);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (!eventId || pdfExporting) return;
+    setPdfError('');
+    if (activeBlobUrlRef.current) {
+      URL.revokeObjectURL(activeBlobUrlRef.current);
+      activeBlobUrlRef.current = null;
+    }
+    setReadyPdf(null);
+    setPdfExporting(true);
+    setPdfProgress('Loading tickets...');
+
+    const range = PDF_RANGES[pdfRangeIndex] ?? PDF_RANGES[0];
+
+    try {
+      const exportTickets = await fetchTicketsForExport({
+        eventId,
+        status: pdfIncludeUsed ? 'ALL' : 'UNUSED',
+        startSeq: range.start,
+        endSeq: range.end,
+      });
+
+      if (exportTickets.length === 0) {
+        throw new Error(
+          pdfIncludeUsed
+            ? 'No tickets found in this range.'
+            : 'No unused tickets in this range. Check "Include approved & cancelled passes" or pick another range.'
+        );
+      }
+
+      const suffix = pdfIncludeUsed ? 'all' : 'pending';
+      const { generateTicketsPdf } = await import('@/utils/pdfGenerator');
+      const result = await generateTicketsPdf(exportTickets, {
+        fileName: `ECLIPSE2027-Passes-${range.start}-${range.end}-${suffix}.pdf`,
+        onProgress: (info) => setPdfProgress(info.phase),
+      });
+
+      activeBlobUrlRef.current = result.blobUrl;
+      setReadyPdf(result);
+    } catch (err) {
+      setPdfError(err instanceof Error ? err.message : 'PDF export failed.');
+    } finally {
+      setPdfExporting(false);
+      setPdfProgress('');
+    }
+  };
 
   return (
-    <section className="py-8 sm:py-12">
-      <Container>
-        {/* Header Bar */}
-        <div className="flex flex-col gap-4 border-b border-[#434240] pb-6 lg:flex-row lg:items-center lg:justify-between">
+    <div className="space-y-3.5 pt-1">
+      {error ? (
+        <div
+          role="alert"
+          className="rounded-2xl bg-[#F7BCB7] px-4 py-3 text-xs font-semibold text-[#111315]"
+        >
+          {error}
+        </div>
+      ) : null}
+
+      {/* Soft Lavender Progress Ring + 4-Column Metric Bar Card */}
+      <div className="rounded-[28px] bg-[#D8D4FA] p-5 text-[#111315]">
+        <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="gold">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Admin Dashboard
-              </Badge>
-              <Badge tone={realtimeStatus === 'live' ? 'approved' : 'neutral'}>
-                <Activity className="h-3.5 w-3.5" />
-                {realtimeStatus === 'live' ? 'Live Sync' : 'Manual Sync'}
-              </Badge>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-[#111315]/75">Pass Issuance</span>
+              <button
+                type="button"
+                onClick={refresh}
+                disabled={refreshing}
+                aria-label="Refresh stats"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white/80 text-[#111315] hover:bg-white"
+              >
+                <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
             </div>
-            <h1 className="mt-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              {stats?.event?.name || 'Midnight Gold NYE 2027'}
-            </h1>
-            <p className="mt-1 text-sm text-[#A6A6A6]">
-              Signed in as <span className="text-white">{staff?.full_name}</span> ({staff?.email})
+            <p className="mt-1 text-4xl font-extrabold tracking-tight text-[#111315] tabular-nums">
+              {loading && !stats ? '—' : `${progressPct}%`}
+            </p>
+            <p className="mt-0.5 text-xs font-medium text-[#111315]/75">
+              {totalGenerated} of {maxTickets} issued
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2.5">
-            <Button to="/admin/generate" variant="primary" size="sm">
-              <TicketPlus className="h-4 w-4" />
-              Generate &amp; PDF
-            </Button>
-            <Button to="/admin/tickets" variant="secondary" size="sm">
-              <ListChecks className="h-4 w-4 text-[#D4AF37]" />
-              Tickets
-            </Button>
-            <Button to="/admin/scans" variant="secondary" size="sm">
-              <History className="h-4 w-4 text-[#D4AF37]" />
-              Scan History
-            </Button>
-            <Button to="/scanner" variant="secondary" size="sm">
-              <QrCode className="h-4 w-4 text-[#D4AF37]" />
-              Scanner
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={refresh}
-              disabled={refreshing}
-              aria-label="Refresh statistics"
-            >
-              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={signOut}>
-              <LogOut className="h-4 w-4" />
-              Sign Out
-            </Button>
+          <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-white/75">
+            <svg className="h-16 w-16 -rotate-90" viewBox="0 0 64 64">
+              <circle
+                cx="32"
+                cy="32"
+                r={ringRadius}
+                fill="none"
+                stroke="#E8E5FD"
+                strokeWidth="5.5"
+              />
+              <circle
+                cx="32"
+                cy="32"
+                r={ringRadius}
+                fill="none"
+                stroke="#111315"
+                strokeWidth="5.5"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+              />
+            </svg>
+            <span className="absolute text-xs font-bold text-[#111315] tabular-nums">
+              {remainingCapacity}
+            </span>
           </div>
         </div>
 
-        {error ? (
-          <div
-            role="alert"
-            className="mt-6 rounded-xl border border-red-500/40 bg-red-600/15 p-4 text-sm text-red-300"
+        <div className="mt-5 grid grid-cols-4 gap-2 border-t border-[#111315]/10 pt-3.5 text-center">
+          <div>
+            <p className="text-[11px] font-medium text-[#111315]/70">Approved</p>
+            <p className="mt-0.5 text-base font-extrabold text-[#15803D] tabular-nums">
+              {stats ? stats.total_used : '—'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-[#111315]/70">Pending</p>
+            <p className="mt-0.5 text-base font-extrabold text-[#111315] tabular-nums">
+              {stats ? stats.total_unused : '—'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-[#111315]/70">Cancelled</p>
+            <p className="mt-0.5 text-base font-extrabold text-[#5E5D58] tabular-nums">
+              {stats ? stats.total_cancelled : '—'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-[#111315]/70">Dupes</p>
+            <p className="mt-0.5 text-base font-extrabold text-[#B91C1C] tabular-nums">
+              {stats ? stats.total_duplicate_attempts : '—'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Butter Yellow Card: Generate Unique Passes */}
+      <div className="rounded-[28px] bg-[#F6DC74] p-5 text-[#111315]">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-[#111315]">Generate Passes</h2>
+            <p className="mt-0.5 text-xs font-medium text-[#111315]/75">
+              Unique codes (NY27-XXXX-XXXX) &bull; {remainingCapacity} left
+            </p>
+          </div>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#111315]">
+            <TicketPlus className="h-4 w-4" />
+          </span>
+        </div>
+
+        <div className="mt-4 space-y-2.5">
+          <select
+            aria-label="Pass category"
+            value={category}
+            onChange={(event) => setCategory(event.target.value)}
+            disabled={generating || isComplete}
+            className="min-h-11 w-full rounded-2xl border border-[#111315]/15 bg-white px-3.5 text-xs font-semibold text-[#111315] focus:border-[#111315] focus:outline-none"
           >
-            {error}
+            {TICKET_CATEGORIES.map((item) => (
+              <option key={item} value={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+
+          <div className="grid grid-cols-3 gap-2">
+            {BATCH_OPTIONS.map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                disabled={generating || isComplete}
+                onClick={() => setBatchChoice(opt.value)}
+                className={`min-h-10 rounded-full text-xs font-bold transition-colors ${
+                  batchChoice === opt.value
+                    ? 'bg-[#111315] text-white'
+                    : 'bg-white/85 text-[#111315] hover:bg-white'
+                }`}
+              >
+                {opt.label === 'All' ? `All (${remainingCapacity})` : `${opt.label} passes`}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {batchStatus ? (
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-white/85 px-3.5 py-2.5 text-xs font-semibold text-[#111315]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>{batchStatus}</span>
           </div>
         ) : null}
 
-        {/* 6 Required Live Statistics Cards (#202020) */}
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
-          {statCards.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Card key={item.label} className="p-4 sm:p-6">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#A6A6A6] sm:text-sm">
-                    {item.label}
-                  </span>
-                  <Icon className={`h-4 w-4 shrink-0 sm:h-5 sm:w-5 ${item.tone}`} />
-                </div>
-                <p className="mt-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-                  {loading && !stats ? '...' : item.value}
-                </p>
-              </Card>
-            );
-          })}
+        {genError ? (
+          <div
+            role="alert"
+            className="mt-3 rounded-2xl bg-[#F7BCB7] px-3.5 py-2.5 text-xs font-semibold text-[#111315]"
+          >
+            {genError}
+          </div>
+        ) : null}
+
+        {lastBatchResult?.generated_count > 0 ? (
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-white px-3.5 py-2.5 text-xs font-semibold text-[#15803D]">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>Generated {lastBatchResult.generated_count} unique passes.</span>
+          </div>
+        ) : null}
+
+        <Button
+          type="button"
+          variant="primary"
+          size="md"
+          disabled={generating || isComplete}
+          onClick={handleGenerate}
+          className="mt-4 w-full"
+        >
+          <span>
+            {isComplete
+              ? 'All 500 Passes Issued'
+              : batchChoice === 'ALL'
+                ? `Generate All (${remainingCapacity})`
+                : `Generate ${Math.min(Number(batchChoice), remainingCapacity)} Passes`}
+          </span>
+          <ArrowRight className="h-4 w-4" />
+        </Button>
+      </div>
+
+      {/* Blush Pink Card: Printable A4 PDF */}
+      <div className="rounded-[28px] bg-[#F5CBE4] p-5 text-[#111315]">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-[#111315]">Download A4 PDF</h2>
+            <p className="mt-0.5 text-xs font-medium text-[#111315]/75">
+              3 printable passes per A4 sheet
+            </p>
+          </div>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#111315]">
+            <FileDown className="h-4 w-4" />
+          </span>
         </div>
 
-        {/* Capacity Progress & Category Breakdown */}
-        <div className="mt-6 grid gap-4 lg:grid-cols-2">
-          <Card>
-            <div className="flex items-center justify-between gap-2">
-              <CardTitle>500-Ticket Issuance Progress</CardTitle>
-              <span className="text-sm font-semibold text-[#D4AF37]">{progressPct}%</span>
-            </div>
-            <CardDescription>
-              Unique passes assigned from NY27-0001 through NY27-0500.
-            </CardDescription>
+        <div className="mt-4 space-y-2.5">
+          <select
+            aria-label="PDF ticket range"
+            value={pdfRangeIndex}
+            onChange={(event) => setPdfRangeIndex(Number(event.target.value))}
+            disabled={pdfExporting}
+            className="min-h-11 w-full rounded-2xl border border-[#111315]/15 bg-white px-3.5 text-xs font-semibold text-[#111315] focus:border-[#111315] focus:outline-none"
+          >
+            {PDF_RANGES.map((range, index) => (
+              <option key={range.label} value={index}>
+                {range.label}
+              </option>
+            ))}
+          </select>
 
-            <div className="mt-4 h-3 w-full overflow-hidden rounded-full border border-[#434240] bg-[#0C1015]">
-              <div
-                className="h-full bg-[#D4AF37] transition-all duration-300"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A6A6A6]">
-              <span>Generated: {totalGenerated}</span>
-              <span>Remaining capacity: {stats?.remaining_capacity ?? maxTickets}</span>
-            </div>
-
-            <div className="mt-5 space-y-2.5">
-              {['General Admission', 'VIP Gold Lounge', 'Couple & Table Pass'].map((cat) => (
-                <div
-                  key={cat}
-                  className="flex items-center justify-between rounded-xl border border-[#434240] bg-[#0C1015] px-4 py-2 text-xs sm:text-sm"
-                >
-                  <span className="text-[#A6A6A6]">{cat}</span>
-                  <span className="font-semibold text-white">
-                    {stats?.categories?.[cat] ?? 0}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          <Card>
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <CardTitle>Recent Gate Activity</CardTitle>
-                <CardDescription>Latest approved &amp; blocked scan events.</CardDescription>
-              </div>
-              <Button to="/admin/scans" variant="ghost" size="sm">
-                View All
-                <ArrowRight className="h-4 w-4" />
-              </Button>
-            </div>
-
-            {recentScans.length === 0 ? (
-              <div className="mt-5 rounded-xl border border-[#434240] bg-[#0C1015] p-6 text-center text-xs text-[#A6A6A6]">
-                No gate scans recorded yet.
-              </div>
-            ) : (
-              <div className="mt-4 space-y-2.5">
-                {recentScans.map((log) => {
-                  const approved = log.scan_status === 'APPROVED';
-                  return (
-                    <div
-                      key={log.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-[#434240] bg-[#0C1015] px-3.5 py-2.5 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-bold text-white">
-                          {log.ticket_number || 'UNKNOWN'}
-                        </span>
-                        <Badge tone={approved ? 'approved' : 'duplicate'}>
-                          {log.scan_status}
-                        </Badge>
-                        <span className="text-[#A6A6A6]">{log.gate_id}</span>
-                      </div>
-                      <span className="text-[#A6A6A6]">
-                        {new Date(log.scanned_at).toLocaleTimeString()}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Card>
+          <label className="flex min-h-9 cursor-pointer items-center gap-2 px-1 text-xs font-medium text-[#111315]/85">
+            <input
+              type="checkbox"
+              checked={pdfIncludeUsed}
+              onChange={(event) => setPdfIncludeUsed(event.target.checked)}
+              disabled={pdfExporting}
+              className="h-4 w-4 rounded border-[#111315]/30 accent-[#111315]"
+            />
+            Include approved &amp; cancelled passes
+          </label>
         </div>
-      </Container>
-    </section>
+
+        {pdfProgress ? (
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-white/85 px-3.5 py-2.5 text-xs font-semibold text-[#111315]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>{pdfProgress}</span>
+          </div>
+        ) : null}
+
+        {pdfError ? (
+          <div
+            role="alert"
+            className="mt-3 rounded-2xl bg-[#DC2626] px-3.5 py-2.5 text-xs font-semibold text-white"
+          >
+            {pdfError}
+          </div>
+        ) : null}
+
+        {readyPdf ? (
+          <a
+            href={readyPdf.blobUrl}
+            download={readyPdf.fileName}
+            className="mt-3 flex min-h-10 items-center justify-center gap-2 rounded-2xl bg-white px-3.5 py-2 text-xs font-bold text-[#15803D]"
+          >
+            <Download className="h-4 w-4" />
+            <span>PDF Ready ({readyPdf.ticketCount} passes) — Tap to Save</span>
+          </a>
+        ) : null}
+
+        <Button
+          type="button"
+          variant="primary"
+          size="md"
+          disabled={pdfExporting || totalGenerated === 0}
+          onClick={handleExportPdf}
+          className="mt-4 w-full"
+        >
+          <span>{pdfExporting ? 'Building PDF...' : 'Download PDF'}</span>
+          <ArrowRight className="h-4 w-4" />
+        </Button>
+      </div>
+
+      {/* 2-Column Mint & Peach Bento Quick Tiles */}
+      <div className="grid grid-cols-2 gap-3">
+        <Link
+          to="/admin/tickets"
+          className="flex flex-col justify-between rounded-[24px] bg-[#CBEBEB] p-4 text-[#111315] transition-transform active:scale-[0.98]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-sm font-bold">Tickets</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#111315]">
+              <ListChecks className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] font-medium text-[#111315]/75">Approved &amp; pending</p>
+          <div className="mt-4 flex items-center justify-between text-xs font-bold">
+            <span>Check</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </div>
+        </Link>
+
+        <Link
+          to="/admin/scans"
+          className="flex flex-col justify-between rounded-[24px] bg-[#F7D9BE] p-4 text-[#111315] transition-transform active:scale-[0.98]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-sm font-bold">History</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#111315]">
+              <History className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] font-medium text-[#111315]/75">Duplicate QR logs</p>
+          <div className="mt-4 flex items-center justify-between text-xs font-bold">
+            <span>Check</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </div>
+        </Link>
+      </div>
+    </div>
   );
 }

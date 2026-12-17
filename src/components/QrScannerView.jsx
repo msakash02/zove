@@ -3,13 +3,15 @@ import { Html5Qrcode } from 'html5-qrcode';
 import {
   Camera,
   CheckCircle2,
+  MapPin,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   Volume2,
   VolumeX,
+  X,
   XCircle,
 } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
 import { validateTicketScan } from '@/services/scannerService';
 import {
   playApprovedSound,
@@ -19,11 +21,15 @@ import {
 
 const SCANNER_REGION_ID = 'zova-qr-reader';
 const SAME_TOKEN_COOLDOWN_MS = 3500;
+const GATE_OPTIONS = ['GATE-A', 'GATE-B', 'VIP-GATE', 'ADMIN-DESK'];
 
 /**
- * Mobile-first continuous rear-camera QR scanner using html5-qrcode.
+ * Full-screen mobile slide-up scanner matching reference sheet:
+ * - Top half: Close (X), Gate selector, and full Green/Red scan status display.
+ * - Bottom half: Rounded black live rear-camera viewfinder + shutter controls.
  */
-export function QrScannerView({ gateId, onScanComplete }) {
+export function QrScannerView({ initialGateId = 'GATE-A', onClose, closeLabel = 'Close scanner' }) {
+  const [gateId, setGateId] = useState(initialGateId);
   const [cameraState, setCameraState] = useState('idle'); // idle | starting | active | error
   const [cameraError, setCameraError] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -36,7 +42,6 @@ export function QrScannerView({ gateId, onScanComplete }) {
   const lastScanRef = useRef({ token: '', at: 0 });
   const gateIdRef = useRef(gateId);
   const soundEnabledRef = useRef(soundEnabled);
-  const onScanCompleteRef = useRef(onScanComplete);
 
   useEffect(() => {
     gateIdRef.current = gateId;
@@ -46,13 +51,10 @@ export function QrScannerView({ gateId, onScanComplete }) {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
-  useEffect(() => {
-    onScanCompleteRef.current = onScanComplete;
-  }, [onScanComplete]);
-
   const stopCamera = useCallback(async () => {
     const instance = scannerRef.current;
     if (!instance) return;
+    scannerRef.current = null;
 
     try {
       if (instance.isScanning) {
@@ -71,9 +73,7 @@ export function QrScannerView({ gateId, onScanComplete }) {
 
   const handleDecodedToken = useCallback(async (decodedText) => {
     const token = (decodedText || '').trim();
-    if (!token) return;
-
-    if (inFlightRef.current) return;
+    if (!token || inFlightRef.current) return;
 
     const now = Date.now();
     if (
@@ -107,18 +107,13 @@ export function QrScannerView({ gateId, onScanComplete }) {
           playRejectedSound();
         }
       }
-
-      if (onScanCompleteRef.current) {
-        onScanCompleteRef.current(result);
-      }
     } catch (err) {
       if (!mountedRef.current) return;
 
       setScanResult({
         status: 'ERROR',
         ticket_number: null,
-        message: err instanceof Error ? err.message : 'Network error validating ticket.',
-        scanned_at: new Date().toISOString(),
+        message: err instanceof Error ? err.message : 'Unable to validate ticket.',
       });
 
       if (soundEnabledRef.current) {
@@ -150,33 +145,34 @@ export function QrScannerView({ gateId, onScanComplete }) {
         { facingMode: 'environment' },
         {
           fps: 10,
-          aspectRatio: 1.0,
           qrbox: (viewfinderWidth, viewfinderHeight) => {
             const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-            const size = Math.max(180, Math.min(260, Math.floor(minEdge * 0.72)));
+            const size = Math.max(170, Math.min(240, Math.floor(minEdge * 0.68)));
             return { width: size, height: size };
           },
         },
         (decodedText) => {
           handleDecodedToken(decodedText);
         },
-        () => {
-          // Ignore per-frame decode misses for smooth continuous scanning
-        }
+        () => {}
       );
 
-      if (mountedRef.current) {
-        setCameraState('active');
+      if (!mountedRef.current) {
+        await html5QrCode.stop().catch(() => {});
+        html5QrCode.clear();
+        return;
       }
+
+      setCameraState('active');
     } catch (err) {
       if (!mountedRef.current) return;
       const rawMessage = err instanceof Error ? err.message : String(err);
-      const isPermissionDenied = /permission|NotAllowedError/i.test(rawMessage);
+      const denied = /permission|NotAllowedError/i.test(rawMessage);
       setCameraState('error');
       setCameraError(
-        isPermissionDenied
-          ? 'Camera permission was denied. Allow camera access in your browser settings, then tap Restart Camera.'
-          : `Unable to start rear camera (${rawMessage}). Ensure you are on HTTPS or localhost.`
+        denied
+          ? 'Camera permission denied. Allow camera access and tap the center button.'
+          : `Camera unavailable (${rawMessage}).`
       );
     }
   }, [handleDecodedToken, stopCamera]);
@@ -189,164 +185,192 @@ export function QrScannerView({ gateId, onScanComplete }) {
     };
   }, [stopCamera]);
 
-  const handleResetResult = () => {
+  const clearNotice = () => {
     lastScanRef.current = { token: '', at: 0 };
     setScanResult(null);
   };
 
+  const handleCloseClick = async () => {
+    await stopCamera();
+    if (onClose) onClose();
+  };
+
   const isApproved = scanResult?.status === 'APPROVED';
+  const topSurfaceClass = !scanResult
+    ? 'bg-[#EAE9E4] text-[#111315]'
+    : isApproved
+      ? 'bg-[#16A34A] text-white'
+      : 'bg-[#DC2626] text-white';
 
   return (
-    <div className="space-y-4">
-      {/* Controls Row */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        {cameraState === 'idle' || cameraState === 'error' ? (
-          <Button
-            type="button"
-            variant="primary"
-            size="lg"
-            onClick={startCamera}
-            className="flex-1"
-          >
-            <Camera className="h-5 w-5" />
-            {cameraState === 'error' ? 'Retry Camera' : 'Start Rear Camera'}
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="secondary"
-            size="md"
-            onClick={startCamera}
-            disabled={cameraState === 'starting'}
-            className="flex-1"
-          >
-            <RefreshCw
-              className={`h-4 w-4 text-[#D4AF37] ${cameraState === 'starting' ? 'animate-spin' : ''}`}
-            />
-            Restart Camera
-          </Button>
-        )}
-
-        <Button
-          type="button"
-          variant="outline"
-          size="md"
-          onClick={async () => {
-            await unlockScanAudio();
-            setSoundEnabled((prev) => !prev);
-          }}
-          aria-label={soundEnabled ? 'Mute scan sounds' : 'Enable scan sounds'}
-        >
-          {soundEnabled ? (
-            <Volume2 className="h-5 w-5 text-[#D4AF37]" />
-          ) : (
-            <VolumeX className="h-5 w-5 text-[#A6A6A6]" />
-          )}
-          <span className="text-xs">{soundEnabled ? 'Sound On' : 'Muted'}</span>
-        </Button>
-      </div>
-
-      {/* High-Contrast Scan Feedback Screen (Green Approved / Red Rejected) */}
-      {scanResult ? (
-        <div
-          role="status"
-          aria-live="assertive"
-          className={`rounded-2xl border-2 p-5 text-white shadow-lg ${
-            isApproved
-              ? 'border-green-300 bg-[#16A34A]'
-              : 'border-red-300 bg-[#DC2626]'
-          }`}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              {isApproved ? (
-                <CheckCircle2 className="h-9 w-9 shrink-0 text-white" />
-              ) : scanResult.status === 'ALREADY_USED' ? (
-                <ShieldAlert className="h-9 w-9 shrink-0 text-white" />
-              ) : (
-                <XCircle className="h-9 w-9 shrink-0 text-white" />
-              )}
-              <div>
-                <p className="text-xs font-bold tracking-wider uppercase opacity-90">
-                  {scanResult.status.replaceAll('_', ' ')}
-                </p>
-                <p className="text-xl font-extrabold leading-tight sm:text-2xl">
-                  {scanResult.message}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-black/25 p-3 text-sm">
-            <div>
-              <p className="text-xs opacity-80">Ticket Number</p>
-              <p className="font-mono text-lg font-bold">
-                {scanResult.ticket_number || 'UNKNOWN'}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs opacity-80">Category</p>
-              <p className="font-semibold">{scanResult.category || '—'}</p>
-            </div>
-            {scanResult.used_at && !isApproved ? (
-              <div className="col-span-2 border-t border-white/20 pt-2 text-xs">
-                Previously scanned at{' '}
-                <span className="font-semibold">
-                  {new Date(scanResult.used_at).toLocaleTimeString()}
-                </span>
-                {scanResult.used_gate ? ` (${scanResult.used_gate})` : ''}
-              </div>
-            ) : null}
-          </div>
-
+    <div className={`flex h-full flex-col transition-colors duration-200 ${topSurfaceClass}`}>
+      {/* TOP HALF: Close Button, Title, Gate Pill & Scan Status Notice */}
+      <div className="flex min-h-[36%] flex-col justify-between px-4 pt-4 pb-4">
+        {/* Top Sheet Header */}
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={handleResetResult}
-            className="mt-3 min-h-10 w-full rounded-xl bg-black/30 px-4 py-2 text-xs font-semibold text-white hover:bg-black/45"
+            onClick={handleCloseClick}
+            aria-label={closeLabel}
+            className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
+              scanResult
+                ? 'bg-black/20 text-white hover:bg-black/30'
+                : 'bg-black/8 text-[#111315] hover:bg-black/15'
+            }`}
           >
-            Ready for Next Scan
+            <X className="h-5 w-5" />
           </button>
+
+          <span className="text-sm font-bold tracking-tight">
+            {scanResult ? (isApproved ? 'Entry Approved' : 'Entry Blocked') : 'Scanner'}
+          </span>
+
+          <div
+            className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${
+              scanResult ? 'bg-black/20 text-white' : 'bg-white text-[#111315]'
+            }`}
+          >
+            <MapPin className="h-3 w-3" />
+            <select
+              aria-label="Select entry gate"
+              value={gateId}
+              onChange={(event) => setGateId(event.target.value)}
+              className="bg-transparent text-xs font-bold focus:outline-none"
+            >
+              {GATE_OPTIONS.map((gate) => (
+                <option key={gate} value={gate} className="bg-white text-[#111315]">
+                  {gate}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
-      ) : null}
 
-      {/* Camera Viewfinder */}
-      <div className="relative overflow-hidden rounded-2xl border border-[#434240] bg-[#030302]">
-        <div id={SCANNER_REGION_ID} className="min-h-[280px] w-full" />
+        {/* Center Status Display in Top Half */}
+        <div className="my-auto flex flex-col items-center justify-center py-3 text-center">
+          {!scanResult ? (
+            <>
+              <p className="text-xs font-semibold tracking-wider text-[#5E5D58] uppercase">
+                ECLIPSE 2027 &bull; {gateId}
+              </p>
+              <h2 className="mt-1.5 text-2xl font-extrabold tracking-tight text-[#111315]">
+                {validating
+                  ? 'Validating Pass...'
+                  : cameraState === 'active'
+                    ? 'Ready to Scan'
+                    : 'Camera Paused'}
+              </h2>
+              <p className="mt-1 max-w-xs text-xs text-[#5E5D58]">
+                {cameraError
+                  ? cameraError
+                  : cameraState === 'active'
+                    ? 'Align guest QR inside the frame below.'
+                    : 'Tap the white shutter button below to open rear camera.'}
+              </p>
+            </>
+          ) : (
+            <div onClick={clearNotice} className="w-full cursor-pointer space-y-1.5 px-2">
+              <div className="flex items-center justify-center gap-2">
+                {isApproved ? (
+                  <CheckCircle2 className="h-8 w-8 shrink-0" />
+                ) : scanResult.status === 'ALREADY_USED' ? (
+                  <ShieldAlert className="h-8 w-8 shrink-0" />
+                ) : (
+                  <XCircle className="h-8 w-8 shrink-0" />
+                )}
+                <span className="text-2xl font-extrabold tracking-tight uppercase">
+                  {isApproved
+                    ? 'APPROVED'
+                    : scanResult.status === 'ALREADY_USED'
+                      ? 'ALREADY USED'
+                      : scanResult.status}
+                </span>
+              </div>
 
-        {cameraState === 'idle' ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
-            <Camera className="h-10 w-10 text-[#D4AF37]" />
-            <p className="mt-3 text-sm font-semibold text-white">
-              Rear Camera Ready
-            </p>
-            <p className="mt-1 max-w-xs text-xs text-[#A6A6A6]">
-              Tap &ldquo;Start Rear Camera&rdquo; above to grant camera permission and begin
-              continuous gate scanning.
-            </p>
-          </div>
-        ) : null}
+              <p className="font-mono text-xl font-bold tracking-wide">
+                {scanResult.ticket_number || 'UNKNOWN QR'}
+              </p>
 
-        {cameraState === 'starting' ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#030302]/90 p-6 text-center">
-            <p className="text-sm font-medium text-white">Starting rear camera...</p>
-          </div>
-        ) : null}
-
-        {validating ? (
-          <div className="absolute right-3 bottom-3 rounded-lg bg-[#0C1015]/90 px-3 py-1.5 text-xs font-semibold text-[#E6C15A]">
-            Validating...
-          </div>
-        ) : null}
+              <p className="text-xs font-medium opacity-95">
+                {scanResult.category ? `${scanResult.category} • ` : ''}
+                {scanResult.message}
+                {scanResult.used_at && !isApproved
+                  ? ` (First used ${new Date(scanResult.used_at).toLocaleTimeString()})`
+                  : ''}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
 
-      {cameraError ? (
-        <div
-          role="alert"
-          className="rounded-xl border border-red-500/40 bg-red-600/15 p-3.5 text-xs leading-relaxed text-red-200"
-        >
-          {cameraError}
+      {/* BOTTOM HALF: Rounded Black Camera Container + Shutter Control Bar */}
+      <div className="relative flex flex-1 flex-col overflow-hidden rounded-t-[32px] bg-[#050505]">
+        {/* Live Camera Viewfinder */}
+        <div className="relative flex-1 overflow-hidden">
+          <div id={SCANNER_REGION_ID} className="h-full w-full" />
+
+          {cameraState === 'idle' || cameraState === 'error' ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
+              <Camera className="h-9 w-9 text-white/45" />
+              <p className="mt-2 text-xs font-medium text-white/60">
+                {cameraState === 'error' ? 'Tap white button to retry' : 'Tap white button to start'}
+              </p>
+            </div>
+          ) : null}
+
+          {cameraState === 'starting' ? (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/80">
+              <p className="text-xs font-semibold text-white">Starting rear camera...</p>
+            </div>
+          ) : null}
         </div>
-      ) : null}
+
+        {/* Bottom 3-Button Camera Control Strip (lifted cleanly above iOS Safari bottom bar) */}
+        <div className="flex items-center justify-between px-8 pt-3 pb-[max(2.75rem,calc(env(safe-area-inset-bottom)+1.5rem))]">
+          {/* Left: Sound Toggle */}
+          <button
+            type="button"
+            onClick={async () => {
+              await unlockScanAudio();
+              setSoundEnabled((prev) => !prev);
+            }}
+            aria-label={soundEnabled ? 'Mute sound' : 'Enable sound'}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
+          >
+            {soundEnabled ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5 text-white/60" />}
+          </button>
+
+          {/* Center: White Ring Camera Start / Restart Shutter Button */}
+          <button
+            type="button"
+            onClick={startCamera}
+            disabled={cameraState === 'starting'}
+            aria-label={cameraState === 'active' ? 'Restart camera' : 'Start camera'}
+            className="flex h-16 w-16 items-center justify-center rounded-full border-[3px] border-white p-1 transition-transform active:scale-95 disabled:opacity-60"
+          >
+            <span className="flex h-full w-full items-center justify-center rounded-full bg-white text-[#111315]">
+              {cameraState === 'starting' ? (
+                <RefreshCw className="h-5 w-5 animate-spin" />
+              ) : cameraState === 'active' ? (
+                <RefreshCw className="h-5 w-5" />
+              ) : (
+                <Camera className="h-5 w-5" />
+              )}
+            </span>
+          </button>
+
+          {/* Right: Clear / Ready for Next Scan */}
+          <button
+            type="button"
+            onClick={clearNotice}
+            aria-label="Clear scan notice"
+            title="Clear scan notice"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
+          >
+            <RotateCcw className="h-5 w-5" />
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

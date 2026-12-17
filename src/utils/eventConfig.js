@@ -1,6 +1,6 @@
 export const EVENT_INFO = {
-  brandName: 'ZOVA NYE',
-  eventName: 'Midnight Gold NYE 2027',
+  brandName: 'ECLIPSE 2027',
+  eventName: 'ECLIPSE 2027',
   subtitle: 'Exclusive New Year Countdown & Celebration',
   date: 'Thursday, December 31, 2026',
   time: '8:00 PM – 2:00 AM',

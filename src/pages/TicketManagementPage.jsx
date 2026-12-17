@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  ArrowLeft,
   Ban,
   ChevronLeft,
   ChevronRight,
@@ -10,10 +9,7 @@ import {
   Search,
 } from 'lucide-react';
 import { TicketQrModal } from '@/components/TicketQrModal';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Card, CardDescription, CardTitle } from '@/components/ui/Card';
-import { Container } from '@/components/ui/Container';
 import { useDashboardStats } from '@/hooks/useDashboardStats';
 import {
   cancelUnusedTicket,
@@ -23,17 +19,15 @@ import {
 } from '@/services/ticketService';
 
 const PAGE_SIZE = 25;
-const STATUS_TABS = ['ALL', 'UNUSED', 'USED', 'CANCELLED'];
 
-const STATUS_BADGE_TONE = {
-  UNUSED: 'gold',
-  USED: 'approved',
-  CANCELLED: 'duplicate',
+const STATUS_STYLE = {
+  USED: { label: 'Approved', cls: 'bg-[#16A34A]/15 text-[#15803D]' },
+  UNUSED: { label: 'Pending', cls: 'bg-[#F6DC74] text-[#111315]' },
+  CANCELLED: { label: 'Cancelled', cls: 'bg-[#DC2626]/15 text-[#B91C1C]' },
 };
 
 /**
- * Admin Ticket Management Page: search, filter UNUSED/USED/CANCELLED, cancel UNUSED, export CSV.
- * Used tickets can never be reset.
+ * Sage Green Bento Tickets Registry with pill filters & inner-scrollable rows.
  */
 export function TicketManagementPage() {
   const { stats, refresh: refreshStats } = useDashboardStats('NY27');
@@ -51,7 +45,6 @@ export function TicketManagementPage() {
   const [confirmCancelTicket, setConfirmCancelTicket] = useState(null);
   const [selectedQrTicket, setSelectedQrTicket] = useState(null);
   const [error, setError] = useState('');
-  const [feedback, setFeedback] = useState('');
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -116,11 +109,9 @@ export function TicketManagementPage() {
     if (!confirmCancelTicket) return;
     setCancellingId(confirmCancelTicket.id);
     setError('');
-    setFeedback('');
 
     try {
-      const cancelled = await cancelUnusedTicket(confirmCancelTicket.id);
-      setFeedback(`Ticket ${cancelled.ticket_number} has been cancelled.`);
+      await cancelUnusedTicket(confirmCancelTicket.id);
       setConfirmCancelTicket(null);
       await Promise.all([reloadList(), refreshStats()]);
     } catch (err) {
@@ -141,12 +132,9 @@ export function TicketManagementPage() {
         search: searchQuery,
       });
       if (rows.length === 0) {
-        throw new Error('No tickets match the current filters to export.');
+        throw new Error('No tickets match the current filter.');
       }
-      downloadTicketsCsvReport(
-        rows,
-        `NY27-Tickets-${statusFilter.toLowerCase()}.csv`
-      );
+      downloadTicketsCsvReport(rows, `NY27-Tickets-${statusFilter.toLowerCase()}.csv`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'CSV export failed.');
     } finally {
@@ -154,231 +142,212 @@ export function TicketManagementPage() {
     }
   };
 
+  const tabs = [
+    { key: 'ALL', label: `All (${stats?.total_generated ?? 0})` },
+    { key: 'USED', label: `Approved (${stats?.total_used ?? 0})` },
+    { key: 'UNUSED', label: `Pending (${stats?.total_unused ?? 0})` },
+    { key: 'CANCELLED', label: `Cancelled (${stats?.total_cancelled ?? 0})` },
+  ];
+
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
   return (
-    <section className="py-8 sm:py-12">
-      <Container>
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <Button to="/admin" variant="ghost" size="sm">
-            <ArrowLeft className="h-4 w-4" />
-            Back to Dashboard
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            disabled={exporting || !eventId}
-            onClick={handleExportCsv}
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-            {exporting ? 'Exporting CSV...' : 'Export CSV Report'}
-          </Button>
+    <div className="space-y-3.5 pt-1">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-[#111315]">Tickets</h1>
+          <p className="text-xs font-medium text-[#5E5D58]">Approved in &amp; pending passes</p>
         </div>
 
-        <Card>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <CardTitle className="text-xl sm:text-2xl">Ticket Management</CardTitle>
-              <CardDescription>
-                Search passes, inspect status, cancel unused tickets, or export reports. Used
-                tickets are locked and cannot be reset.
-              </CardDescription>
-            </div>
-            <Badge tone="neutral">{totalCount} matching ticket(s)</Badge>
-          </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={exporting || !eventId}
+            onClick={handleExportCsv}
+            aria-label="Export CSV"
+            title="Export CSV"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#111315] text-white disabled:opacity-45"
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={reloadList}
+            disabled={loading}
+            aria-label="Refresh tickets"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#E2DFD3] bg-white text-[#111315]"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
 
-          {/* Search & Status Tabs */}
-          <div className="mt-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="relative flex-1 lg:max-w-sm">
-              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#A6A6A6]" />
-              <input
-                type="search"
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="Search ticket number (e.g. NY27-0042)"
-                aria-label="Search ticket number"
-                className="min-h-11 w-full rounded-xl border border-[#434240] bg-[#0C1015] py-2 pr-4 pl-10 text-sm text-white placeholder:text-[#A6A6A6]/60 focus:border-[#D4AF37] focus:outline-none"
-              />
-            </div>
+      {/* Horizontal Filter Pills */}
+      <div className="inner-scroll flex gap-2 overflow-x-auto pb-1">
+        {tabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => {
+              setStatusFilter(tab.key);
+              setPage(1);
+            }}
+            className={`shrink-0 rounded-full px-3.5 py-2 text-xs font-bold transition-colors ${
+              statusFilter === tab.key
+                ? 'bg-[#111315] text-white'
+                : 'border border-[#E2DFD3] bg-white text-[#5E5D58]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {STATUS_TABS.map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => {
-                    setStatusFilter(tab);
-                    setPage(1);
-                  }}
-                  className={`min-h-10 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
-                    statusFilter === tab
-                      ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#E6C15A]'
-                      : 'border-[#434240] bg-[#0C1015] text-[#A6A6A6] hover:text-white'
-                  }`}
-                >
-                  {tab}
-                </button>
-              ))}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={reloadList}
-                disabled={loading}
-                aria-label="Refresh ticket list"
-              >
-                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-              </Button>
-            </div>
-          </div>
+      {/* Search Pill */}
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#5E5D58]" />
+        <input
+          type="search"
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
+          placeholder="Search ticket code..."
+          aria-label="Search ticket code"
+          className="min-h-11 w-full rounded-full border border-[#E2DFD3] bg-white py-2 pr-4 pl-10 text-sm text-[#111315] placeholder:text-[#5E5D58]/70 focus:border-[#111315] focus:outline-none"
+        />
+      </div>
 
-          {error ? (
-            <div
-              role="alert"
-              className="mt-4 rounded-xl border border-red-500/40 bg-red-600/15 px-4 py-3 text-xs text-red-300"
-            >
-              {error}
-            </div>
-          ) : null}
+      {error ? (
+        <div
+          role="alert"
+          className="rounded-2xl bg-[#F7BCB7] px-3.5 py-2.5 text-xs font-semibold text-[#111315]"
+        >
+          {error}
+        </div>
+      ) : null}
 
-          {feedback ? (
-            <div className="mt-4 rounded-xl border border-green-500/40 bg-green-600/15 px-4 py-3 text-xs text-green-300">
-              {feedback}
-            </div>
-          ) : null}
-
-          {/* Tickets List */}
+      {/* Sage Green Bento Inner-Scrollable Container (Reference Screen 1 Style) */}
+      <div className="rounded-[28px] bg-[#C4CF94] p-3.5">
+        <div className="inner-scroll h-[46vh] min-h-[260px] max-h-[500px] overflow-y-auto pr-1">
           {tickets.length === 0 ? (
-            <div className="mt-6 rounded-xl border border-[#434240] bg-[#0C1015] p-8 text-center">
-              <p className="text-sm font-medium text-white">
-                {loading ? 'Loading tickets...' : 'No tickets found.'}
-              </p>
-              <p className="mt-1 text-xs text-[#A6A6A6]">
-                Adjust your search or status filter, or generate tickets first.
-              </p>
+            <div className="flex h-full items-center justify-center rounded-2xl bg-white/75 p-6 text-center text-xs font-medium text-[#111315]">
+              {loading ? 'Loading tickets...' : 'No tickets match this filter.'}
             </div>
           ) : (
-            <div className="mt-5 space-y-2.5">
-              {tickets.map((ticket) => (
-                <div
-                  key={ticket.id}
-                  className="flex flex-col gap-3 rounded-xl border border-[#434240] bg-[#0C1015] p-4 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="font-mono text-sm font-bold text-white">
-                        {ticket.ticket_number}
-                      </span>
-                      <Badge tone={STATUS_BADGE_TONE[ticket.status] || 'neutral'}>
-                        {ticket.status}
-                      </Badge>
-                      <span className="text-xs text-[#A6A6A6]">{ticket.category}</span>
+            <div className="space-y-2">
+              {tickets.map((ticket) => {
+                const statusMeta = STATUS_STYLE[ticket.status] || STATUS_STYLE.UNUSED;
+                return (
+                  <div
+                    key={ticket.id}
+                    className="flex items-center justify-between gap-2.5 rounded-2xl bg-white px-3.5 py-3 shadow-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-mono text-xs font-bold text-[#111315] sm:text-sm">
+                          {ticket.ticket_number}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${statusMeta.cls}`}
+                        >
+                          {statusMeta.label}
+                        </span>
+                      </div>
+
+                      <p className="mt-1 truncate text-[11px] font-medium text-[#5E5D58]">
+                        {ticket.category} &middot;{' '}
+                        {ticket.status === 'USED' && ticket.used_at
+                          ? `In ${new Date(ticket.used_at).toLocaleTimeString()} (${ticket.used_gate || 'Gate'})`
+                          : ticket.status === 'CANCELLED' && ticket.cancelled_at
+                            ? `Cancelled ${new Date(ticket.cancelled_at).toLocaleTimeString()}`
+                            : `Issued ${new Date(ticket.created_at).toLocaleDateString()}`}
+                      </p>
                     </div>
 
-                    <p className="mt-1.5 text-xs text-[#A6A6A6]">
-                      {ticket.status === 'USED' && ticket.used_at
-                        ? `Scanned at ${new Date(ticket.used_at).toLocaleString()} (${ticket.used_gate || 'Gate'})`
-                        : ticket.status === 'CANCELLED' && ticket.cancelled_at
-                          ? `Cancelled at ${new Date(ticket.cancelled_at).toLocaleString()}`
-                          : `Issued ${new Date(ticket.created_at).toLocaleString()}`}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setSelectedQrTicket(ticket)}
-                    >
-                      <QrCode className="h-4 w-4 text-[#D4AF37]" />
-                      QR
-                    </Button>
-
-                    {ticket.status === 'UNUSED' ? (
-                      <Button
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
                         type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setConfirmCancelTicket(ticket)}
-                        className="border-red-500/40 text-red-300 hover:bg-red-600/15 hover:text-red-200"
+                        onClick={() => setSelectedQrTicket(ticket)}
+                        aria-label={`View QR for ${ticket.ticket_number}`}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E2DFD3] bg-[#F7F5EE] text-[#111315] hover:bg-[#F6DC74]"
                       >
-                        <Ban className="h-4 w-4" />
-                        Cancel
-                      </Button>
-                    ) : null}
+                        <QrCode className="h-4 w-4" />
+                      </button>
+
+                      {ticket.status === 'UNUSED' ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelTicket(ticket)}
+                          aria-label={`Cancel ${ticket.ticket_number}`}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#DC2626]/10 text-[#B91C1C] hover:bg-[#DC2626]/20"
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
+        </div>
 
-          {/* Pagination */}
-          {tickets.length > 0 ? (
-            <div className="mt-5 flex items-center justify-between border-t border-[#434240] pt-4 text-xs text-[#A6A6A6]">
-              <span>
-                Page {page} of {totalPages}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={page <= 1 || loading}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  Prev
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={page >= totalPages || loading}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                >
-                  Next
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </Card>
-      </Container>
+        <div className="mt-3 flex items-center justify-between pt-1 text-xs font-semibold text-[#111315]">
+          <span>
+            {page}/{totalPages} &middot; {totalCount} total
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-3 text-xs font-bold text-[#111315] disabled:opacity-45"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Prev
+            </button>
+            <button
+              type="button"
+              disabled={page >= totalPages || loading}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-3 text-xs font-bold text-[#111315] disabled:opacity-45"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
 
-      {/* Cancel Confirmation Dialog */}
       {confirmCancelTicket ? (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="cancel-dialog-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-[#434240] bg-[#202020] p-6 shadow-2xl">
-            <h2 id="cancel-dialog-title" className="text-lg font-bold text-white">
-              Cancel Ticket {confirmCancelTicket.ticket_number}?
+          <div className="w-full max-w-sm rounded-[28px] border border-[#E2DFD3] bg-[#F7F5EE] p-5 shadow-2xl">
+            <h2 className="text-base font-bold text-[#111315]">
+              Cancel {confirmCancelTicket.ticket_number}?
             </h2>
-            <p className="mt-2 text-sm text-[#A6A6A6]">
-              This immediately invalidates the pass so it will be rejected at all entry gates.
+            <p className="mt-2 text-xs text-[#5E5D58]">
+              This pass will be permanently blocked at all gates.
             </p>
-            <div className="mt-6 flex gap-3">
+            <div className="mt-5 flex gap-2.5">
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 onClick={() => setConfirmCancelTicket(null)}
                 disabled={Boolean(cancellingId)}
                 className="flex-1"
               >
-                Keep Active
+                Keep
               </Button>
               <button
                 type="button"
                 onClick={handleConfirmCancel}
                 disabled={Boolean(cancellingId)}
-                className="min-h-11 flex-1 rounded-xl bg-[#DC2626] px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-full bg-[#DC2626] px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
               >
-                {cancellingId ? 'Cancelling...' : 'Confirm Cancel'}
+                {cancellingId ? 'Cancelling...' : 'Cancel Pass'}
               </button>
             </div>
           </div>
@@ -386,6 +355,6 @@ export function TicketManagementPage() {
       ) : null}
 
       <TicketQrModal ticket={selectedQrTicket} onClose={() => setSelectedQrTicket(null)} />
-    </section>
+    </div>
   );
 }

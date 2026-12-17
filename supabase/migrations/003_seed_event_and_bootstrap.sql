@@ -6,7 +6,7 @@
 INSERT INTO public.events (code, name, event_date, venue, description, max_tickets, is_active)
 VALUES (
   'NY27',
-  'Midnight Gold NYE 2027',
+  'ECLIPSE 2027',
   '2026-12-31T20:00:00+05:30',
   'Grand Horizon Pavilion, Skyline Waterfront Boulevard',
   'Exclusive New Year Countdown & Celebration with single-use QR entry verification.',

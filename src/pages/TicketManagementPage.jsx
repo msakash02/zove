@@ -10,12 +10,14 @@ import {
 } from 'lucide-react';
 import { TicketQrModal } from '@/components/TicketQrModal';
 import { Button } from '@/components/ui/Button';
+import { useAuth } from '@/hooks/useAuth';
 import { useDashboardStats } from '@/hooks/useDashboardStats';
 import {
   cancelUnusedTicket,
   downloadTicketsCsvReport,
   fetchTicketsForReport,
   fetchTicketsPage,
+  TICKET_TIERS,
 } from '@/services/ticketService';
 
 const PAGE_SIZE = 25;
@@ -30,6 +32,7 @@ const STATUS_STYLE = {
  * Sage Green Bento Tickets Registry with pill filters & inner-scrollable rows.
  */
 export function TicketManagementPage() {
+  const { isAdmin } = useAuth();
   const { stats, refresh: refreshStats } = useDashboardStats('NY27');
   const eventId = stats?.event?.id;
 
@@ -37,6 +40,7 @@ export function TicketManagementPage() {
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -63,7 +67,9 @@ export function TicketManagementPage() {
         page,
         pageSize: PAGE_SIZE,
         status: statusFilter,
+        category: categoryFilter,
         search: searchQuery,
+        isAdmin,
       });
       setTickets(res.tickets);
       setTotalCount(res.count);
@@ -73,7 +79,7 @@ export function TicketManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [eventId, page, statusFilter, searchQuery]);
+  }, [eventId, page, statusFilter, categoryFilter, searchQuery, isAdmin]);
 
   useEffect(() => {
     if (!eventId) return undefined;
@@ -84,7 +90,9 @@ export function TicketManagementPage() {
       page,
       pageSize: PAGE_SIZE,
       status: statusFilter,
+      category: categoryFilter,
       search: searchQuery,
+      isAdmin,
     })
       .then((res) => {
         if (!active) return;
@@ -103,7 +111,7 @@ export function TicketManagementPage() {
     return () => {
       active = false;
     };
-  }, [eventId, page, statusFilter, searchQuery]);
+  }, [eventId, page, statusFilter, categoryFilter, searchQuery, isAdmin]);
 
   const handleConfirmCancel = async () => {
     if (!confirmCancelTicket) return;
@@ -160,16 +168,18 @@ export function TicketManagementPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={exporting || !eventId}
-            onClick={handleExportCsv}
-            aria-label="Export CSV"
-            title="Export CSV"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#111315] text-white disabled:opacity-45"
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-          </button>
+          {isAdmin ? (
+            <button
+              type="button"
+              disabled={exporting || !eventId}
+              onClick={handleExportCsv}
+              aria-label="Export CSV"
+              title="Export CSV"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#111315] text-white disabled:opacity-45"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={reloadList}
@@ -203,17 +213,36 @@ export function TicketManagementPage() {
         ))}
       </div>
 
-      {/* Search Pill */}
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#5E5D58]" />
-        <input
-          type="search"
-          value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
-          placeholder="Search ticket code..."
-          aria-label="Search ticket code"
-          className="min-h-11 w-full rounded-full border border-[#E2DFD3] bg-white py-2 pr-4 pl-10 text-sm text-[#111315] placeholder:text-[#5E5D58]/70 focus:border-[#111315] focus:outline-none"
-        />
+      {/* Search & Pass Type Filter */}
+      <div className="grid grid-cols-3 gap-2">
+        <div className="relative col-span-2">
+          <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#5E5D58]" />
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            placeholder="Search ticket code..."
+            aria-label="Search ticket code"
+            className="min-h-11 w-full rounded-full border border-[#E2DFD3] bg-white py-2 pr-4 pl-10 text-sm text-[#111315] placeholder:text-[#5E5D58]/70 focus:border-[#111315] focus:outline-none"
+          />
+        </div>
+
+        <select
+          aria-label="Filter by ticket type"
+          value={categoryFilter}
+          onChange={(event) => {
+            setCategoryFilter(event.target.value);
+            setPage(1);
+          }}
+          className="min-h-11 rounded-full border border-[#E2DFD3] bg-white px-3 text-xs font-bold text-[#111315] focus:border-[#111315] focus:outline-none"
+        >
+          <option value="ALL">All Types</option>
+          {TICKET_TIERS.map((tier) => (
+            <option key={tier.value} value={tier.value}>
+              {tier.price}
+            </option>
+          ))}
+        </select>
       </div>
 
       {error ? (
@@ -256,34 +285,36 @@ export function TicketManagementPage() {
                       <p className="mt-1 truncate text-[11px] font-medium text-[#5E5D58]">
                         {ticket.category} &middot;{' '}
                         {ticket.status === 'USED' && ticket.used_at
-                          ? `In ${new Date(ticket.used_at).toLocaleTimeString()} (${ticket.used_gate || 'Gate'})`
+                          ? `In ${new Date(ticket.used_at).toLocaleTimeString()} • ${ticket.used_by_email || ticket.used_by_name || ticket.used_gate || 'Staff'}`
                           : ticket.status === 'CANCELLED' && ticket.cancelled_at
                             ? `Cancelled ${new Date(ticket.cancelled_at).toLocaleTimeString()}`
                             : `Issued ${new Date(ticket.created_at).toLocaleDateString()}`}
                       </p>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedQrTicket(ticket)}
-                        aria-label={`View QR for ${ticket.ticket_number}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E2DFD3] bg-[#F7F5EE] text-[#111315] hover:bg-[#F6DC74]"
-                      >
-                        <QrCode className="h-4 w-4" />
-                      </button>
-
-                      {ticket.status === 'UNUSED' ? (
+                    {isAdmin ? (
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setConfirmCancelTicket(ticket)}
-                          aria-label={`Cancel ${ticket.ticket_number}`}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#DC2626]/10 text-[#B91C1C] hover:bg-[#DC2626]/20"
+                          onClick={() => setSelectedQrTicket(ticket)}
+                          aria-label={`View QR for ${ticket.ticket_number}`}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#E2DFD3] bg-[#F7F5EE] text-[#111315] hover:bg-[#F6DC74]"
                         >
-                          <Ban className="h-3.5 w-3.5" />
+                          <QrCode className="h-4 w-4" />
                         </button>
-                      ) : null}
-                    </div>
+
+                        {ticket.status === 'UNUSED' ? (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmCancelTicket(ticket)}
+                            aria-label={`Cancel ${ticket.ticket_number}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#DC2626]/10 text-[#B91C1C] hover:bg-[#DC2626]/20"
+                          >
+                            <Ban className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}

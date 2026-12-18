@@ -12,26 +12,19 @@ const QrScannerView = lazy(() =>
  * Full-screen slide-up / slide-down Scanner sheet.
  */
 export function ScannerPage() {
-  const { staff, isAdmin, signOut } = useAuth();
+  const { staff } = useAuth();
   const navigate = useNavigate();
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
 
-  const handleClose = async () => {
+  const handleClose = () => {
     if (closingRef.current) return;
     closingRef.current = true;
-
-    if (isAdmin) {
-      setClosing(true);
-    } else {
-      await signOut();
-      navigate('/');
-    }
+    setClosing(true);
   };
 
   const handleAnimationComplete = () => {
-    if (closingRef.current && isAdmin) {
-      // Ensure mobile browsers immediately repaint fixed header/dock after camera closes
+    if (closingRef.current) {
       window.scrollTo({ top: 0, behavior: 'instant' });
       navigate('/admin');
     }
@@ -60,7 +53,7 @@ export function ScannerPage() {
         <QrScannerView
           initialGateId={staff?.gate_id || 'GATE-A'}
           onClose={handleClose}
-          closeLabel={isAdmin ? 'Close scanner' : 'Sign out'}
+          closeLabel="Close scanner"
         />
       </Suspense>
     </motion.div>

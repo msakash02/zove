@@ -12,11 +12,12 @@ import {
   TicketPlus,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { useAuth } from '@/hooks/useAuth';
 import { useDashboardStats } from '@/hooks/useDashboardStats';
 import {
   fetchTicketsForExport,
   generateTicketBatch,
-  TICKET_CATEGORIES,
+  TICKET_TIERS,
 } from '@/services/ticketService';
 
 const BATCH_OPTIONS = [
@@ -26,27 +27,29 @@ const BATCH_OPTIONS = [
 ];
 
 const PDF_RANGES = [
-  { label: 'All Issued (1–500)', start: 1, end: 500 },
-  { label: 'Batch 1–100', start: 1, end: 100 },
-  { label: 'Batch 101–200', start: 101, end: 200 },
-  { label: 'Batch 201–300', start: 201, end: 300 },
-  { label: 'Batch 301–400', start: 301, end: 400 },
-  { label: 'Batch 401–500', start: 401, end: 500 },
+  { label: 'All Tickets in Selected Type', start: 1, end: 500 },
+  { label: 'Tickets 1–100', start: 1, end: 100 },
+  { label: 'Tickets 101–200', start: 101, end: 200 },
+  { label: 'Tickets 201–300', start: 201, end: 300 },
+  { label: 'Tickets 301–400', start: 301, end: 400 },
+  { label: 'Tickets 401–500', start: 401, end: 500 },
 ];
 
 /**
- * Pastel Bento Admin Dashboard matching reference layout.
+ * Pastel Bento Admin Dashboard supporting two 250-ticket tiers (₹1,299 & ₹999).
  */
 export function AdminDashboardPage() {
+  const { isAdmin } = useAuth();
   const { stats, loading, refreshing, error, refresh } = useDashboardStats('NY27');
 
-  const [category, setCategory] = useState(TICKET_CATEGORIES[0]);
-  const [batchChoice, setBatchChoice] = useState(100);
+  const [selectedTierValue, setSelectedTierValue] = useState(TICKET_TIERS[0].value);
+  const [batchChoice, setBatchChoice] = useState(50);
   const [generating, setGenerating] = useState(false);
   const [batchStatus, setBatchStatus] = useState('');
   const [genError, setGenError] = useState('');
   const [lastBatchResult, setLastBatchResult] = useState(null);
 
+  const [pdfCategory, setPdfCategory] = useState(TICKET_TIERS[0].value);
   const [pdfRangeIndex, setPdfRangeIndex] = useState(0);
   const [pdfIncludeUsed, setPdfIncludeUsed] = useState(false);
   const [pdfExporting, setPdfExporting] = useState(false);
@@ -67,22 +70,30 @@ export function AdminDashboardPage() {
   const maxTickets = stats?.event?.max_tickets ?? 500;
   const totalGenerated = stats?.total_generated ?? 0;
   const remainingCapacity = stats?.remaining_capacity ?? maxTickets;
-  const isComplete = totalGenerated >= maxTickets;
   const progressPct = Math.min(Math.round((totalGenerated / maxTickets) * 100), 100);
+
+  const activeTier =
+    TICKET_TIERS.find((t) => t.value === selectedTierValue) || TICKET_TIERS[0];
+  const tierGenerated = stats?.categories?.[activeTier.value] ?? 0;
+  const tierRemaining = Math.min(
+    Math.max(activeTier.maxCount - tierGenerated, 0),
+    remainingCapacity
+  );
+  const isTierComplete = tierRemaining <= 0;
 
   const ringRadius = 26;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference - (progressPct / 100) * ringCircumference;
 
   const handleGenerate = async () => {
-    if (generating || isComplete) return;
+    if (generating || isTierComplete) return;
     setGenError('');
     setLastBatchResult(null);
     setGenerating(true);
 
     try {
       if (batchChoice === 'ALL') {
-        let remaining = remainingCapacity;
+        let remaining = tierRemaining;
         let added = 0;
         let batchNum = 1;
         const totalBatches = Math.ceil(remaining / 100);
@@ -93,23 +104,23 @@ export function AdminDashboardPage() {
           const res = await generateTicketBatch({
             eventCode: 'NY27',
             batchSize: size,
-            category,
+            category: activeTier.value,
           });
           if (!res || res.generated_count === 0) break;
           added += res.generated_count;
-          remaining = res.remaining_capacity;
+          remaining = Math.min(res.category_remaining ?? 0, res.remaining_capacity ?? 0);
           batchNum += 1;
         }
-        setLastBatchResult({ generated_count: added });
+        setLastBatchResult({ generated_count: added, category: activeTier.shortLabel });
       } else {
-        const size = Math.min(Number(batchChoice), remainingCapacity);
-        setBatchStatus(`Creating ${size} passes...`);
+        const size = Math.min(Number(batchChoice), tierRemaining);
+        setBatchStatus(`Creating ${size} ${activeTier.shortLabel} passes...`);
         const res = await generateTicketBatch({
           eventCode: 'NY27',
           batchSize: size,
-          category,
+          category: activeTier.value,
         });
-        setLastBatchResult(res);
+        setLastBatchResult({ ...res, category: activeTier.shortLabel });
       }
 
       await refresh();
@@ -139,22 +150,29 @@ export function AdminDashboardPage() {
       const exportTickets = await fetchTicketsForExport({
         eventId,
         status: pdfIncludeUsed ? 'ALL' : 'UNUSED',
-        startSeq: range.start,
-        endSeq: range.end,
+        category: pdfCategory,
+        startIndex: range.start,
+        endIndex: range.end,
       });
 
       if (exportTickets.length === 0) {
         throw new Error(
           pdfIncludeUsed
-            ? 'No tickets found in this range.'
-            : 'No unused tickets in this range. Check "Include approved & cancelled passes" or pick another range.'
+            ? 'No tickets found for this pass type and range.'
+            : 'No unused tickets found. Check "Include approved & cancelled passes" or switch pass type.'
         );
       }
 
+      const tierSlug =
+        pdfCategory === TICKET_TIERS[0].value
+          ? '1299'
+          : pdfCategory === TICKET_TIERS[1].value
+            ? '999'
+            : 'all-tiers';
       const suffix = pdfIncludeUsed ? 'all' : 'pending';
       const { generateTicketsPdf } = await import('@/utils/pdfGenerator');
       const result = await generateTicketsPdf(exportTickets, {
-        fileName: `ECLIPSE2027-Passes-${range.start}-${range.end}-${suffix}.pdf`,
+        fileName: `ECLIPSE2027-${tierSlug}-${range.start}-${range.end}-${suffix}.pdf`,
         onProgress: (info) => setPdfProgress(info.phase),
       });
 
@@ -179,7 +197,7 @@ export function AdminDashboardPage() {
         </div>
       ) : null}
 
-      {/* Soft Lavender Progress Ring + 4-Column Metric Bar Card */}
+      {/* Soft Lavender Progress Ring + 4-Column Metric Bar + Tier Split */}
       <div className="rounded-[28px] bg-[#D8D4FA] p-5 text-[#111315]">
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -231,7 +249,21 @@ export function AdminDashboardPage() {
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-4 gap-2 border-t border-[#111315]/10 pt-3.5 text-center">
+        {/* 250 + 250 Tier Split Pills */}
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          {TICKET_TIERS.map((tier) => (
+            <div key={tier.value} className="rounded-2xl bg-white/70 px-3 py-2">
+              <p className="text-[11px] font-bold text-[#111315]">
+                {tier.shortLabel} &bull; {tier.price}
+              </p>
+              <p className="mt-0.5 text-xs font-semibold text-[#5E5D58] tabular-nums">
+                {stats?.categories?.[tier.value] ?? 0} / {tier.maxCount}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 grid grid-cols-4 gap-2 border-t border-[#111315]/10 pt-3.5 text-center">
           <div>
             <p className="text-[11px] font-medium text-[#111315]/70">Approved</p>
             <p className="mt-0.5 text-base font-extrabold text-[#15803D] tabular-nums">
@@ -259,13 +291,16 @@ export function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* Butter Yellow Card: Generate Unique Passes */}
-      <div className="rounded-[28px] bg-[#F6DC74] p-5 text-[#111315]">
+      {/* Admin-only Generate Passes & Download A4 PDF Cards */}
+      {isAdmin ? (
+        <>
+          {/* Butter Yellow Card: Generate 250 + 250 Passes */}
+          <div className="rounded-[28px] bg-[#F6DC74] p-5 text-[#111315]">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-[#111315]">Generate Passes</h2>
             <p className="mt-0.5 text-xs font-medium text-[#111315]/75">
-              Unique codes (NY27-XXXX-XXXX) &bull; {remainingCapacity} left
+              {activeTier.shortLabel} ({activeTier.price}) &bull; {tierRemaining} left of 250
             </p>
           </div>
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#111315]">
@@ -273,38 +308,51 @@ export function AdminDashboardPage() {
           </span>
         </div>
 
-        <div className="mt-4 space-y-2.5">
-          <select
-            aria-label="Pass category"
-            value={category}
-            onChange={(event) => setCategory(event.target.value)}
-            disabled={generating || isComplete}
-            className="min-h-11 w-full rounded-2xl border border-[#111315]/15 bg-white px-3.5 text-xs font-semibold text-[#111315] focus:border-[#111315] focus:outline-none"
-          >
-            {TICKET_CATEGORIES.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-
-          <div className="grid grid-cols-3 gap-2">
-            {BATCH_OPTIONS.map((opt) => (
+        {/* 2-Tier Toggle */}
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          {TICKET_TIERS.map((tier) => {
+            const selected = tier.value === activeTier.value;
+            return (
               <button
-                key={opt.label}
+                key={tier.value}
                 type="button"
-                disabled={generating || isComplete}
-                onClick={() => setBatchChoice(opt.value)}
-                className={`min-h-10 rounded-full text-xs font-bold transition-colors ${
-                  batchChoice === opt.value
+                disabled={generating}
+                onClick={() => setSelectedTierValue(tier.value)}
+                className={`rounded-2xl px-3 py-2.5 text-left transition-colors ${
+                  selected
                     ? 'bg-[#111315] text-white'
                     : 'bg-white/85 text-[#111315] hover:bg-white'
                 }`}
               >
-                {opt.label === 'All' ? `All (${remainingCapacity})` : `${opt.label} passes`}
+                <p className="text-xs font-bold">{tier.shortLabel}</p>
+                <p className={`text-[11px] font-semibold ${selected ? 'text-[#F6DC74]' : 'text-[#5E5D58]'}`}>
+                  {tier.price} &bull; {stats?.categories?.[tier.value] ?? 0}/250
+                </p>
               </button>
-            ))}
-          </div>
+            );
+          })}
+        </div>
+
+        <p className="mt-2.5 rounded-2xl bg-white/65 px-3 py-2 text-[11px] font-medium text-[#111315]">
+          {activeTier.perks.join(' • ')}
+        </p>
+
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {BATCH_OPTIONS.map((opt) => (
+            <button
+              key={opt.label}
+              type="button"
+              disabled={generating || isTierComplete}
+              onClick={() => setBatchChoice(opt.value)}
+              className={`min-h-10 rounded-full text-xs font-bold transition-colors ${
+                batchChoice === opt.value
+                  ? 'bg-[#111315] text-white'
+                  : 'bg-white/85 text-[#111315] hover:bg-white'
+              }`}
+            >
+              {opt.label === 'All' ? `All (${tierRemaining})` : `${opt.label} passes`}
+            </button>
+          ))}
         </div>
 
         {batchStatus ? (
@@ -326,7 +374,9 @@ export function AdminDashboardPage() {
         {lastBatchResult?.generated_count > 0 ? (
           <div className="mt-3 flex items-center gap-2 rounded-2xl bg-white px-3.5 py-2.5 text-xs font-semibold text-[#15803D]">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>Generated {lastBatchResult.generated_count} unique passes.</span>
+            <span>
+              Generated {lastBatchResult.generated_count} {lastBatchResult.category} passes.
+            </span>
           </div>
         ) : null}
 
@@ -334,28 +384,28 @@ export function AdminDashboardPage() {
           type="button"
           variant="primary"
           size="md"
-          disabled={generating || isComplete}
+          disabled={generating || isTierComplete}
           onClick={handleGenerate}
           className="mt-4 w-full"
         >
           <span>
-            {isComplete
-              ? 'All 500 Passes Issued'
+            {isTierComplete
+              ? `250 ${activeTier.shortLabel} Issued`
               : batchChoice === 'ALL'
-                ? `Generate All (${remainingCapacity})`
-                : `Generate ${Math.min(Number(batchChoice), remainingCapacity)} Passes`}
+                ? `Generate All (${tierRemaining})`
+                : `Generate ${Math.min(Number(batchChoice), tierRemaining)} Passes`}
           </span>
           <ArrowRight className="h-4 w-4" />
         </Button>
       </div>
 
-      {/* Blush Pink Card: Printable A4 PDF */}
+      {/* Blush Pink Card: Printable A4 PDF per Ticket Type */}
       <div className="rounded-[28px] bg-[#F5CBE4] p-5 text-[#111315]">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-[#111315]">Download A4 PDF</h2>
             <p className="mt-0.5 text-xs font-medium text-[#111315]/75">
-              3 printable passes per A4 sheet
+              4 passes per A4 page &bull; right-side QR
             </p>
           </div>
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#111315]">
@@ -364,6 +414,21 @@ export function AdminDashboardPage() {
         </div>
 
         <div className="mt-4 space-y-2.5">
+          <select
+            aria-label="PDF pass type"
+            value={pdfCategory}
+            onChange={(event) => setPdfCategory(event.target.value)}
+            disabled={pdfExporting}
+            className="min-h-11 w-full rounded-2xl border border-[#111315]/15 bg-white px-3.5 text-xs font-semibold text-[#111315] focus:border-[#111315] focus:outline-none"
+          >
+            {TICKET_TIERS.map((tier) => (
+              <option key={tier.value} value={tier.value}>
+                {tier.value}
+              </option>
+            ))}
+            <option value="ALL">All Pass Types Combined</option>
+          </select>
+
           <select
             aria-label="PDF ticket range"
             value={pdfRangeIndex}
@@ -417,18 +482,20 @@ export function AdminDashboardPage() {
           </a>
         ) : null}
 
-        <Button
-          type="button"
-          variant="primary"
-          size="md"
-          disabled={pdfExporting || totalGenerated === 0}
-          onClick={handleExportPdf}
-          className="mt-4 w-full"
-        >
-          <span>{pdfExporting ? 'Building PDF...' : 'Download PDF'}</span>
-          <ArrowRight className="h-4 w-4" />
-        </Button>
-      </div>
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              disabled={pdfExporting || totalGenerated === 0}
+              onClick={handleExportPdf}
+              className="mt-4 w-full"
+            >
+              <span>{pdfExporting ? 'Building PDF...' : 'Download PDF'}</span>
+              <ArrowRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </>
+      ) : null}
 
       {/* 2-Column Mint & Peach Bento Quick Tiles */}
       <div className="grid grid-cols-2 gap-3">

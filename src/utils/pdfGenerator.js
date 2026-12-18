@@ -1,38 +1,43 @@
 import { jsPDF } from 'jspdf';
 import { generateQrDataUrl } from '@/utils/qrGenerator';
 
-const TICKET_TEMPLATE_URL = '/ticket1.png';
-const TEMPLATE_WIDTH_PX = 1983;
-const TEMPLATE_HEIGHT_PX = 793;
-const EXPORT_WIDTH_PX = 1586;
+const TEMPLATE_BY_CATEGORY = {
+  'GA + Unlimited Food (₹1,299)': {
+    url: '/ticket1299.PNG',
+    alias: 'eclipse-ticket-1299',
+  },
+  'GA Entry (₹999)': {
+    url: '/ticket999.PNG',
+    alias: 'eclipse-ticket-999',
+  },
+};
+
+const DEFAULT_TEMPLATE = TEMPLATE_BY_CATEGORY['GA Entry (₹999)'];
+
+const TEMPLATE_WIDTH_PX = 2170;
+const TEMPLATE_HEIGHT_PX = 725;
+const EXPORT_WIDTH_PX = 1600;
 const EXPORT_HEIGHT_PX = Math.round(EXPORT_WIDTH_PX * (TEMPLATE_HEIGHT_PX / TEMPLATE_WIDTH_PX));
 
-// A4 layout: 3 full-width tickets per page so the QR inside ticket1.png stays large (~22.7mm)
-const TICKETS_PER_PAGE = 3;
+// A4 layout: 4 full-width tickets per page (196mm x 65.48mm)
+const TICKETS_PER_PAGE = 4;
 const TICKET_WIDTH = 196;
-const TICKET_HEIGHT = TICKET_WIDTH * (TEMPLATE_HEIGHT_PX / TEMPLATE_WIDTH_PX); // ~78.38mm
-const TICKET_GAP_Y = 10;
-const PAGE_MARGIN_X = (210 - TICKET_WIDTH) / 2; // 7mm
+const TICKET_HEIGHT = TICKET_WIDTH * (TEMPLATE_HEIGHT_PX / TEMPLATE_WIDTH_PX);
+const TICKET_GAP_Y = 5;
+const PAGE_MARGIN_X = (210 - TICKET_WIDTH) / 2;
 const PAGE_MARGIN_Y =
   (297 - (TICKETS_PER_PAGE * TICKET_HEIGHT + (TICKETS_PER_PAGE - 1) * TICKET_GAP_Y)) / 2;
 
-// Exact measured inner gold border of public/ticket1.png:
-// left=1589, right=1835, top=228, bottom=504 (246x276, center 1712, 366)
-// White card fills the full 236x266 interior; QR stays 1:1 square (222x222) centered inside.
-const BOX_W_PX = 236;
-const BOX_H_PX = 266;
-const BOX_X_RATIO = (1712 - BOX_W_PX / 2) / TEMPLATE_WIDTH_PX;
-const BOX_Y_RATIO = (366 - BOX_H_PX / 2) / TEMPLATE_HEIGHT_PX;
-const BOX_W_RATIO = BOX_W_PX / TEMPLATE_WIDTH_PX;
-const BOX_H_RATIO = BOX_H_PX / TEMPLATE_HEIGHT_PX;
+// Right-side QR placement centered above the bottom-right gold plaque (clear of ECLIPSE text)
+const QR_X_RATIO = 0.855;
+const QR_Y_RATIO = 0.38;
+const QR_W_RATIO = 0.122; // ~23.9mm x 23.9mm square on 196mm ticket
 
-const QR_SIZE_PX = 222;
-const QR_X_RATIO = (1712 - QR_SIZE_PX / 2) / TEMPLATE_WIDTH_PX;
-const QR_Y_RATIO = (366 - QR_SIZE_PX / 2) / TEMPLATE_HEIGHT_PX;
-const QR_W_RATIO = QR_SIZE_PX / TEMPLATE_WIDTH_PX;
+// Bottom-right gold plaque center for printing ticket code
+const CODE_CENTER_X_RATIO = 0.916;
+const CODE_BASELINE_Y_RATIO = 0.912;
 
-const TEMPLATE_ALIAS = 'eclipse-2027-ticket1-bg';
-let cachedTemplateDataUrl = null;
+const templateCache = new Map();
 
 function yieldToBrowser() {
   return new Promise((resolve) => {
@@ -40,15 +45,15 @@ function yieldToBrowser() {
   });
 }
 
-async function getTicketTemplateDataUrl() {
-  if (cachedTemplateDataUrl) {
-    return cachedTemplateDataUrl;
+async function getTicketTemplateDataUrl(templateConfig) {
+  if (templateCache.has(templateConfig.url)) {
+    return templateCache.get(templateConfig.url);
   }
 
-  const response = await fetch(TICKET_TEMPLATE_URL);
+  const response = await fetch(templateConfig.url);
   if (!response.ok) {
     throw new Error(
-      `Ticket template (${TICKET_TEMPLATE_URL}) could not be loaded (HTTP ${response.status}).`
+      `Ticket template (${templateConfig.url}) could not be loaded (HTTP ${response.status}).`
     );
   }
 
@@ -60,7 +65,7 @@ async function getTicketTemplateDataUrl() {
       const image = new Image();
       image.onload = () => resolve(image);
       image.onerror = () =>
-        reject(new Error(`Invalid ticket template image (${TICKET_TEMPLATE_URL}).`));
+        reject(new Error(`Invalid ticket template image (${templateConfig.url}).`));
       image.src = objectUrl;
     });
 
@@ -73,19 +78,19 @@ async function getTicketTemplateDataUrl() {
       throw new Error('Unable to prepare canvas for ticket template.');
     }
 
-    // Fill white first so transparent margins in ticket1.png do not render black in JPEG
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-    cachedTemplateDataUrl = canvas.toDataURL('image/jpeg', 0.92);
-    return cachedTemplateDataUrl;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    templateCache.set(templateConfig.url, dataUrl);
+    return dataUrl;
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
 }
 
-function drawTicketCard(doc, templateDataUrl, qrDataUrl, x, y) {
+function drawTicketCard(doc, ticket, templateConfig, templateDataUrl, qrDataUrl, x, y) {
   doc.addImage(
     templateDataUrl,
     'JPEG',
@@ -93,31 +98,41 @@ function drawTicketCard(doc, templateDataUrl, qrDataUrl, x, y) {
     y,
     TICKET_WIDTH,
     TICKET_HEIGHT,
-    TEMPLATE_ALIAS,
+    templateConfig.alias,
     'FAST'
   );
 
-  const boxX = x + TICKET_WIDTH * BOX_X_RATIO;
-  const boxY = y + TICKET_HEIGHT * BOX_Y_RATIO;
-  const boxW = TICKET_WIDTH * BOX_W_RATIO;
-  const boxH = TICKET_HEIGHT * BOX_H_RATIO;
+  // Right-side white QR box with thin gold border above the gold plaque
+  const qrBoxSize = TICKET_WIDTH * QR_W_RATIO;
+  const qrBoxX = x + TICKET_WIDTH * QR_X_RATIO;
+  const qrBoxY = y + TICKET_HEIGHT * QR_Y_RATIO;
 
   doc.setFillColor(255, 255, 255);
-  doc.roundedRect(boxX, boxY, boxW, boxH, 1.6, 1.6, 'F');
+  doc.setDrawColor(212, 175, 55);
+  doc.setLineWidth(0.45);
+  doc.roundedRect(qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 1.4, 1.4, 'FD');
 
-  const qrSize = TICKET_WIDTH * QR_W_RATIO;
-  const qrX = x + TICKET_WIDTH * QR_X_RATIO;
-  const qrY = y + TICKET_HEIGHT * QR_Y_RATIO;
-
+  const inset = 0.8;
   doc.addImage(
     qrDataUrl,
     'PNG',
-    qrX,
-    qrY,
-    qrSize,
-    qrSize,
+    qrBoxX + inset,
+    qrBoxY + inset,
+    qrBoxSize - inset * 2,
+    qrBoxSize - inset * 2,
     undefined,
     'FAST'
+  );
+
+  // Ticket code centered inside the bottom-right gold plaque
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(6.6);
+  doc.setTextColor(17, 19, 21);
+  doc.text(
+    ticket.ticket_number,
+    x + TICKET_WIDTH * CODE_CENTER_X_RATIO,
+    y + TICKET_HEIGHT * CODE_BASELINE_Y_RATIO,
+    { align: 'center' }
   );
 }
 
@@ -135,8 +150,8 @@ export function triggerPdfDownload(blobUrl, fileName) {
 }
 
 /**
- * Generates an A4 PDF using /ticket1.png + QR codes, triggers download,
- * and returns { blobUrl, fileName, ticketCount } for mobile tap fallback.
+ * Generates an A4 PDF matching each ticket's category (/ticket1299.PNG or /ticket999.PNG),
+ * places QR codes on the right side, triggers download, and returns Blob metadata.
  */
 export async function generateTicketsPdf(tickets, { fileName, onProgress } = {}) {
   if (!Array.isArray(tickets) || tickets.length === 0) {
@@ -147,7 +162,18 @@ export async function generateTicketsPdf(tickets, { fileName, onProgress } = {})
     onProgress({ current: 0, total: tickets.length, phase: 'Loading ticket artwork...' });
   }
 
-  const templateDataUrl = await getTicketTemplateDataUrl();
+  // Preload only the templates required by this batch
+  const requiredConfigs = new Map();
+  for (const ticket of tickets) {
+    const cfg = TEMPLATE_BY_CATEGORY[ticket.category] || DEFAULT_TEMPLATE;
+    requiredConfigs.set(cfg.url, cfg);
+  }
+
+  const templateDataByUrl = new Map();
+  for (const [url, cfg] of requiredConfigs.entries()) {
+    const dataUrl = await getTicketTemplateDataUrl(cfg);
+    templateDataByUrl.set(url, dataUrl);
+  }
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -166,10 +192,12 @@ export async function generateTicketsPdf(tickets, { fileName, onProgress } = {})
       doc.addPage('a4', 'portrait');
     }
 
+    const cfg = TEMPLATE_BY_CATEGORY[ticket.category] || DEFAULT_TEMPLATE;
+    const templateDataUrl = templateDataByUrl.get(cfg.url);
     const qrDataUrl = await generateQrDataUrl(ticket.qr_token, { width: 260 });
     const y = PAGE_MARGIN_Y + slotOnPage * (TICKET_HEIGHT + TICKET_GAP_Y);
 
-    drawTicketCard(doc, templateDataUrl, qrDataUrl, PAGE_MARGIN_X, y);
+    drawTicketCard(doc, ticket, cfg, templateDataUrl, qrDataUrl, PAGE_MARGIN_X, y);
 
     if (onProgress && (index % 10 === 0 || index === total - 1)) {
       onProgress({

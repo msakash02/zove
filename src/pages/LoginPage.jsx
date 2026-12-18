@@ -77,14 +77,14 @@ export function LoginPage() {
             </span>
           </h1>
           <p className="mt-2.5 text-xs font-medium text-[#5E5D58]">
-            {EVENT_INFO.venueName} &middot; {EVENT_INFO.capacity}
+            {EVENT_INFO.venueName}
           </p>
         </div>
 
         {/* Decorative Pastel Bento Tags (Reference Screen 2 Inspired) */}
         <div className="flex items-center gap-2.5 pt-1">
           <span className="-rotate-2 rounded-2xl bg-[#F5CBE4] px-3.5 py-2 text-xs font-bold text-[#111315]">
-            500 Passes
+            Event Pass
           </span>
           <span className="rotate-2 rounded-2xl bg-[#F6DC74] px-3.5 py-2 text-xs font-bold text-[#111315]">
             QR Entry

@@ -3,7 +3,6 @@ import { Html5Qrcode } from 'html5-qrcode';
 import {
   Camera,
   CheckCircle2,
-  MapPin,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -21,15 +20,13 @@ import {
 
 const SCANNER_REGION_ID = 'zova-qr-reader';
 const SAME_TOKEN_COOLDOWN_MS = 3500;
-const GATE_OPTIONS = ['GATE-A', 'GATE-B', 'VIP-GATE', 'ADMIN-DESK'];
 
 /**
  * Full-screen mobile slide-up scanner matching reference sheet:
- * - Top half: Close (X), Gate selector, and full Green/Red scan status display.
+ * - Top half: Close (X), status title, and full Green/Red scan status display.
  * - Bottom half: Rounded black live rear-camera viewfinder + shutter controls.
  */
 export function QrScannerView({ initialGateId = 'GATE-A', onClose, closeLabel = 'Close scanner' }) {
-  const [gateId, setGateId] = useState(initialGateId);
   const [cameraState, setCameraState] = useState('idle'); // idle | starting | active | error
   const [cameraError, setCameraError] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -40,12 +37,12 @@ export function QrScannerView({ initialGateId = 'GATE-A', onClose, closeLabel = 
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const lastScanRef = useRef({ token: '', at: 0 });
-  const gateIdRef = useRef(gateId);
+  const gateIdRef = useRef(initialGateId);
   const soundEnabledRef = useRef(soundEnabled);
 
   useEffect(() => {
-    gateIdRef.current = gateId;
-  }, [gateId]);
+    gateIdRef.current = initialGateId;
+  }, [initialGateId]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -225,25 +222,7 @@ export function QrScannerView({ initialGateId = 'GATE-A', onClose, closeLabel = 
             {scanResult ? (isApproved ? 'Entry Approved' : 'Entry Blocked') : 'Scanner'}
           </span>
 
-          <div
-            className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${
-              scanResult ? 'bg-black/20 text-white' : 'bg-white text-[#111315]'
-            }`}
-          >
-            <MapPin className="h-3 w-3" />
-            <select
-              aria-label="Select entry gate"
-              value={gateId}
-              onChange={(event) => setGateId(event.target.value)}
-              className="bg-transparent text-xs font-bold focus:outline-none"
-            >
-              {GATE_OPTIONS.map((gate) => (
-                <option key={gate} value={gate} className="bg-white text-[#111315]">
-                  {gate}
-                </option>
-              ))}
-            </select>
-          </div>
+          <span className="h-10 w-10" aria-hidden="true" />
         </div>
 
         {/* Center Status Display in Top Half */}
@@ -251,7 +230,7 @@ export function QrScannerView({ initialGateId = 'GATE-A', onClose, closeLabel = 
           {!scanResult ? (
             <>
               <p className="text-xs font-semibold tracking-wider text-[#5E5D58] uppercase">
-                ECLIPSE 2027 &bull; {gateId}
+                ECLIPSE 2027
               </p>
               <h2 className="mt-1.5 text-2xl font-extrabold tracking-tight text-[#111315]">
                 {validating

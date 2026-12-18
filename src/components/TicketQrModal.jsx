@@ -3,6 +3,7 @@ import { Download, FileText, Loader2, X } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { EVENT_INFO } from '@/utils/eventConfig';
+import { TICKET_TIERS } from '@/services/ticketService';
 import { downloadTicketQrPng, generateQrDataUrl } from '@/utils/qrGenerator';
 
 /**
@@ -44,6 +45,8 @@ export function TicketQrModal({ ticket, onClose }) {
   }, [ticket]);
 
   if (!ticket) return null;
+
+  const tierInfo = TICKET_TIERS.find((t) => t.value === ticket.category);
 
   const handleDownloadPdf = async () => {
     setExporting(true);
@@ -115,7 +118,7 @@ export function TicketQrModal({ ticket, onClose }) {
           </div>
 
           <p className="mt-3 text-[11px] font-semibold text-[#5E5D58]">
-            ONE-TIME ENTRY ONLY &bull; INVALID AFTER FIRST SCAN
+            {tierInfo ? tierInfo.perks.join(' • ') : 'ONE-TIME ENTRY ONLY • INVALID AFTER FIRST SCAN'}
           </p>
         </div>
 

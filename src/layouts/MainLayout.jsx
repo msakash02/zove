@@ -60,7 +60,7 @@ export function MainLayout({ children }) {
   );
 
   useLayoutEffect(() => {
-    if (!isAuthenticated || !isAdmin) {
+    if (!isAuthenticated) {
       hasMeasuredRef.current = false;
       return undefined;
     }
@@ -70,7 +70,7 @@ export function MainLayout({ children }) {
     const handleResize = () => updateCirclePosition(true);
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [isAuthenticated, isAdmin, updateCirclePosition]);
+  }, [isAuthenticated, updateCirclePosition]);
 
   if (!isAuthenticated) {
     return (
@@ -117,68 +117,67 @@ export function MainLayout({ children }) {
             </div>
           </header>
 
-          <main className={`flex-1 px-4 ${isAdmin ? 'pb-24' : 'pb-8'}`}>{children}</main>
+          <main className="flex-1 px-4 pb-24">{children}</main>
 
           {/* Compact 56px Floating Pill Dock with Flowing Outside-Top White Circle */}
-          {isAdmin ? (
-            <nav
-              aria-label="App Navigation"
-              className="fixed inset-x-0 bottom-4 z-30 mx-auto w-[calc(100%-2rem)] max-w-[428px] pb-[env(safe-area-inset-bottom)]"
+          <nav
+            aria-label="App Navigation"
+            className="fixed inset-x-0 bottom-4 z-30 mx-auto w-[calc(100%-2rem)] max-w-[428px] pb-[env(safe-area-inset-bottom)]"
+          >
+            <div
+              ref={dockRef}
+              className="relative h-14 rounded-full bg-[#111315] px-2 shadow-xl"
             >
-              <div
-                ref={dockRef}
-                className="relative h-14 rounded-full bg-[#111315] px-2 shadow-xl"
-              >
-                <motion.div
-                  style={{ x: circleX }}
-                  className="pointer-events-none absolute -top-[14px] left-0 h-11 w-11 rounded-full border-[3px] border-[#F7F5EE] bg-white shadow-md"
-                />
+              <motion.div
+                style={{ x: circleX }}
+                className="pointer-events-none absolute -top-[14px] left-0 h-11 w-11 rounded-full border-[3px] border-[#F7F5EE] bg-white shadow-md"
+              />
 
-                <div className="relative z-10 grid h-full grid-cols-4">
-                  {ADMIN_DOCK_ITEMS.map((item, idx) => {
-                    const Icon = item.icon;
-                    const isActive = idx === activeIndex;
+              <div className="relative z-10 grid h-full grid-cols-4">
+                {ADMIN_DOCK_ITEMS.map((item, idx) => {
+                  const Icon = item.icon;
+                  const isActive = idx === activeIndex;
+                  const label = idx === 0 && !isAdmin ? 'Stats' : item.label;
 
-                    return (
-                      <NavLink
-                        key={item.to}
-                        to={item.to}
-                        end={item.exact}
-                        ref={(el) => {
-                          tabRefs.current[idx] = el;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.exact}
+                      ref={(el) => {
+                        tabRefs.current[idx] = el;
+                      }}
+                      aria-label={label}
+                      className="flex h-full flex-col items-center justify-end pb-1.5"
+                    >
+                      <motion.span
+                        initial={false}
+                        animate={{ y: isActive ? -16 : 0 }}
+                        transition={{
+                          type: 'spring',
+                          stiffness: 210,
+                          damping: 22,
                         }}
-                        aria-label={item.label}
-                        className="flex h-full flex-col items-center justify-end pb-1.5"
+                        className={`mb-1 flex h-6 w-6 items-center justify-center transition-colors duration-200 ${
+                          isActive ? 'text-[#111315]' : 'text-[#9CA3AF]'
+                        }`}
                       >
-                        <motion.span
-                          initial={false}
-                          animate={{ y: isActive ? -16 : 0 }}
-                          transition={{
-                            type: 'spring',
-                            stiffness: 210,
-                            damping: 22,
-                          }}
-                          className={`mb-1 flex h-6 w-6 items-center justify-center transition-colors duration-200 ${
-                            isActive ? 'text-[#111315]' : 'text-[#9CA3AF]'
-                          }`}
-                        >
-                          <Icon className="h-[19px] w-[19px]" />
-                        </motion.span>
+                        <Icon className="h-[19px] w-[19px]" />
+                      </motion.span>
 
-                        <span
-                          className={`text-[10px] leading-none font-semibold transition-colors duration-200 ${
-                            isActive ? 'text-white' : 'text-[#9CA3AF]'
-                          }`}
-                        >
-                          {item.label}
-                        </span>
-                      </NavLink>
-                    );
-                  })}
-                </div>
+                      <span
+                        className={`text-[10px] leading-none font-semibold transition-colors duration-200 ${
+                          isActive ? 'text-white' : 'text-[#9CA3AF]'
+                        }`}
+                      >
+                        {label}
+                      </span>
+                    </NavLink>
+                  );
+                })}
               </div>
-            </nav>
-          ) : null}
+            </div>
+          </nav>
         </div>
       </div>
     </MotionConfig>

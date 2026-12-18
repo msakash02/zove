@@ -1,15 +1,36 @@
 import { supabase } from '@/services/supabase';
 
-export const TICKET_CATEGORIES = [
-  'General Admission',
-  'VIP Gold Lounge',
-  'Couple & Table Pass',
+export const TICKET_TIERS = [
+  {
+    value: 'GA + Unlimited Food (₹1,299)',
+    shortLabel: 'GA + Food',
+    price: '₹1,299',
+    maxCount: 250,
+    template: '/ticket1299.PNG',
+    perks: [
+      'General Admission (GA) Entry',
+      'Unlimited Food Included',
+      'One Person Entry',
+    ],
+  },
+  {
+    value: 'GA Entry (₹999)',
+    shortLabel: 'GA Entry',
+    price: '₹999',
+    maxCount: 250,
+    template: '/ticket999.PNG',
+    perks: [
+      'General Admission (GA) Entry',
+      'Food not included',
+      'One Person Entry',
+    ],
+  },
 ];
+
+export const TICKET_CATEGORIES = TICKET_TIERS.map((tier) => tier.value);
 
 /**
  * Fetches live aggregated ticket and scan statistics via admin-only RPC.
- *
- * @param {string} [eventCode='NY27']
  */
 export async function getAdminDashboardStats(eventCode = 'NY27') {
   if (!supabase) {
@@ -28,14 +49,12 @@ export async function getAdminDashboardStats(eventCode = 'NY27') {
 }
 
 /**
- * Atomically generates a batch of unique tickets (NY27-0001..NY27-0500) via RPC.
- *
- * @param {{ eventCode?: string, batchSize?: number, category?: string }} options
+ * Atomically generates a batch of unique passes (capped at 250 per tier, 500 total).
  */
 export async function generateTicketBatch({
   eventCode = 'NY27',
-  batchSize = 100,
-  category = 'General Admission',
+  batchSize = 50,
+  category = TICKET_CATEGORIES[0],
 } = {}) {
   if (!supabase) {
     throw new Error('Supabase client is not configured.');
@@ -56,18 +75,38 @@ export async function generateTicketBatch({
 
 /**
  * Fetches a paginated slice of tickets for mobile-safe rendering.
- *
- * @param {{ eventId: string, page?: number, pageSize?: number, status?: string, search?: string }} params
  */
 export async function fetchTicketsPage({
   eventId,
   page = 1,
-  pageSize = 20,
+  pageSize = 25,
   status = 'ALL',
+  category = 'ALL',
   search = '',
+  isAdmin = true,
 }) {
   if (!supabase || !eventId) {
     return { tickets: [], count: 0 };
+  }
+
+  if (!isAdmin) {
+    const { data, error } = await supabase.rpc('get_staff_tickets_page', {
+      p_event_id: eventId,
+      p_page: page,
+      p_page_size: pageSize,
+      p_status: status,
+      p_category: category,
+      p_search: search.trim(),
+    });
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    return {
+      tickets: data?.tickets ?? [],
+      count: data?.count ?? 0,
+    };
   }
 
   const from = (page - 1) * pageSize;
@@ -76,7 +115,7 @@ export async function fetchTicketsPage({
   let query = supabase
     .from('tickets')
     .select(
-      'id, sequence_no, ticket_number, category, qr_token, status, created_at, used_at, used_gate, cancelled_at',
+      'id, sequence_no, ticket_number, category, qr_token, status, created_at, used_at, used_gate, cancelled_at, used_by_staff:staff!tickets_used_by_fkey(email, full_name)',
       { count: 'exact' }
     )
     .eq('event_id', eventId)
@@ -85,6 +124,10 @@ export async function fetchTicketsPage({
 
   if (status && status !== 'ALL') {
     query = query.eq('status', status);
+  }
+
+  if (category && category !== 'ALL') {
+    query = query.eq('category', category);
   }
 
   const trimmedSearch = search.trim();
@@ -97,19 +140,25 @@ export async function fetchTicketsPage({
     throw new Error(error.message);
   }
 
-  return { tickets: data ?? [], count: count ?? 0 };
+  const normalized = (data ?? []).map((row) => ({
+    ...row,
+    used_by_email: row.used_by_staff?.email ?? null,
+    used_by_name: row.used_by_staff?.full_name ?? null,
+  }));
+
+  return { tickets: normalized, count: count ?? 0 };
 }
 
 /**
- * Fetches all matching tickets in pages of 250 for reliable QR/PDF export.
- *
- * @param {{ eventId: string, status?: string, startSeq?: number, endSeq?: number }} params
+ * Fetches matching tickets in pages of 250 and applies slice range relative
+ * to the filtered category so per-tier exports work regardless of generation order.
  */
 export async function fetchTicketsForExport({
   eventId,
   status = 'ALL',
-  startSeq = 1,
-  endSeq = 500,
+  category = 'ALL',
+  startIndex = 1,
+  endIndex = 500,
 }) {
   if (!supabase || !eventId) {
     return [];
@@ -124,13 +173,15 @@ export async function fetchTicketsForExport({
       .from('tickets')
       .select('id, sequence_no, ticket_number, category, qr_token, status, created_at')
       .eq('event_id', eventId)
-      .gte('sequence_no', startSeq)
-      .lte('sequence_no', endSeq)
       .order('sequence_no', { ascending: true })
       .range(offset, offset + chunkSize - 1);
 
     if (status && status !== 'ALL') {
       query = query.eq('status', status);
+    }
+
+    if (category && category !== 'ALL') {
+      query = query.eq('category', category);
     }
 
     const { data, error } = await query;
@@ -149,13 +200,13 @@ export async function fetchTicketsForExport({
     offset += chunkSize;
   }
 
-  return collected;
+  const sliceStart = Math.max(startIndex - 1, 0);
+  const sliceEnd = Math.max(endIndex, sliceStart);
+  return collected.slice(sliceStart, sliceEnd);
 }
 
 /**
  * Cancels an UNUSED ticket via admin-only RPC. USED tickets cannot be reset or cancelled.
- *
- * @param {string} ticketId
  */
 export async function cancelUnusedTicket(ticketId) {
   if (!supabase) {
@@ -175,8 +226,6 @@ export async function cancelUnusedTicket(ticketId) {
 
 /**
  * Fetches tickets (without raw qr_token) for safe CSV report export.
- *
- * @param {{ eventId: string, status?: string, search?: string }} params
  */
 export async function fetchTicketsForReport({ eventId, status = 'ALL', search = '' }) {
   if (!supabase || !eventId) return [];
@@ -188,7 +237,9 @@ export async function fetchTicketsForReport({ eventId, status = 'ALL', search = 
   while (true) {
     let query = supabase
       .from('tickets')
-      .select('ticket_number, category, status, created_at, used_at, used_gate, cancelled_at')
+      .select(
+        'ticket_number, category, status, created_at, used_at, used_gate, cancelled_at, used_by_staff:staff!tickets_used_by_fkey(email)'
+      )
       .eq('event_id', eventId)
       .order('sequence_no', { ascending: true })
       .range(offset, offset + chunkSize - 1);
@@ -226,9 +277,6 @@ function escapeCsvCell(value) {
 
 /**
  * Converts ticket report rows into a downloadable CSV file (excludes raw QR secrets).
- *
- * @param {Array<object>} rows
- * @param {string} [fileName]
  */
 export function downloadTicketsCsvReport(rows, fileName = 'NY27-Ticket-Report.csv') {
   const headers = [
@@ -237,6 +285,7 @@ export function downloadTicketsCsvReport(rows, fileName = 'NY27-Ticket-Report.cs
     'Status',
     'Generated At',
     'Used At',
+    'Scanned By',
     'Used Gate',
     'Cancelled At',
   ];
@@ -250,6 +299,7 @@ export function downloadTicketsCsvReport(rows, fileName = 'NY27-Ticket-Report.cs
         row.status,
         row.created_at,
         row.used_at || '',
+        row.used_by_staff?.email || row.used_by_email || '',
         row.used_gate || '',
         row.cancelled_at || '',
       ]

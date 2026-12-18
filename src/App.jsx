@@ -20,7 +20,7 @@ export function App() {
           <Route
             path="/admin"
             element={
-              <ProtectedRoute allowedRoles={['admin']}>
+              <ProtectedRoute allowedRoles={['admin', 'scanner']}>
                 <AdminDashboardPage />
               </ProtectedRoute>
             }
@@ -29,7 +29,7 @@ export function App() {
           <Route
             path="/admin/tickets"
             element={
-              <ProtectedRoute allowedRoles={['admin']}>
+              <ProtectedRoute allowedRoles={['admin', 'scanner']}>
                 <TicketManagementPage />
               </ProtectedRoute>
             }
@@ -37,7 +37,7 @@ export function App() {
           <Route
             path="/admin/scans"
             element={
-              <ProtectedRoute allowedRoles={['admin']}>
+              <ProtectedRoute allowedRoles={['admin', 'scanner']}>
                 <ScanHistoryPage />
               </ProtectedRoute>
             }

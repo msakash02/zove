@@ -7,6 +7,7 @@ import {
   Search,
   ShieldAlert,
 } from 'lucide-react';
+import { useAuth } from '@/hooks/useAuth';
 import {
   downloadScanLogsCsv,
   fetchDuplicateScanSummary,
@@ -23,6 +24,7 @@ const GATE_FILTERS = ['ALL', 'GATE-A', 'GATE-B', 'VIP-GATE', 'ADMIN-DESK'];
  * Pastel Bento Scan History Page with Coral Repeated QR Alerts & White Inner-Scroll Log.
  */
 export function ScanHistoryPage() {
+  const { isAdmin } = useAuth();
   const [logs, setLogs] = useState([]);
   const [duplicates, setDuplicates] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -155,16 +157,18 @@ export function ScanHistoryPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={handleExportCsv}
-            aria-label="Export scan CSV"
-            title="Export CSV"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#111315] text-white disabled:opacity-45"
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-          </button>
+          {isAdmin ? (
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={handleExportCsv}
+              aria-label="Export scan CSV"
+              title="Export CSV"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#111315] text-white disabled:opacity-45"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={reloadAll}
@@ -324,7 +328,7 @@ export function ScanHistoryPage() {
                         </span>
                       </div>
                       <p className="mt-1 truncate text-[11px] font-medium text-[#5E5D58]">
-                        {log.gate_id} &middot; {log.device_info || 'Device'}
+                        {log.scanner_email || 'Staff'} &middot; {log.device_info || 'Device'}
                       </p>
                     </div>
 

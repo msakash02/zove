@@ -405,7 +405,7 @@ export function AdminDashboardPage() {
           <div>
             <h2 className="text-base font-bold text-[#111315]">Download A4 PDF</h2>
             <p className="mt-0.5 text-xs font-medium text-[#111315]/75">
-              4 passes per A4 page &bull; right-side QR
+              3 passes per A4 page &bull; 3&Prime; tall
             </p>
           </div>
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#111315]">

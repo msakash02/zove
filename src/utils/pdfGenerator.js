@@ -19,23 +19,19 @@ const TEMPLATE_HEIGHT_PX = 725;
 const EXPORT_WIDTH_PX = 1600;
 const EXPORT_HEIGHT_PX = Math.round(EXPORT_WIDTH_PX * (TEMPLATE_HEIGHT_PX / TEMPLATE_WIDTH_PX));
 
-// A4 layout: 4 full-width tickets per page (196mm x 65.48mm)
-const TICKETS_PER_PAGE = 4;
-const TICKET_WIDTH = 196;
-const TICKET_HEIGHT = TICKET_WIDTH * (TEMPLATE_HEIGHT_PX / TEMPLATE_WIDTH_PX);
-const TICKET_GAP_Y = 5;
-const PAGE_MARGIN_X = (210 - TICKET_WIDTH) / 2;
+// A4 layout: 3 full-width tickets per page, each 3 inches (76.2mm) tall
+const TICKETS_PER_PAGE = 3;
+const TICKET_WIDTH = 198;
+const TICKET_HEIGHT = 76.2; // 3 inches exact (3 * 25.4mm)
+const TICKET_GAP_Y = 12;
+const PAGE_MARGIN_X = (210 - TICKET_WIDTH) / 2; // 6mm left/right margin
 const PAGE_MARGIN_Y =
-  (297 - (TICKETS_PER_PAGE * TICKET_HEIGHT + (TICKETS_PER_PAGE - 1) * TICKET_GAP_Y)) / 2;
+  (297 - (TICKETS_PER_PAGE * TICKET_HEIGHT + (TICKETS_PER_PAGE - 1) * TICKET_GAP_Y)) / 2; // 22.2mm top/bottom
 
-// Right-side QR placement centered above the bottom-right gold plaque (clear of ECLIPSE text)
+// Right-side 1:1 square QR placement centered above the bottom-right gold plaque
 const QR_X_RATIO = 0.855;
 const QR_Y_RATIO = 0.38;
-const QR_W_RATIO = 0.122; // ~23.9mm x 23.9mm square on 196mm ticket
-
-// Bottom-right gold plaque center for printing ticket code
-const CODE_CENTER_X_RATIO = 0.916;
-const CODE_BASELINE_Y_RATIO = 0.912;
+const QR_W_RATIO = 0.122; // ~24.2mm x 24.2mm true square on 198mm x 76.2mm ticket
 
 const templateCache = new Map();
 
@@ -90,7 +86,7 @@ async function getTicketTemplateDataUrl(templateConfig) {
   }
 }
 
-function drawTicketCard(doc, ticket, templateConfig, templateDataUrl, qrDataUrl, x, y) {
+function drawTicketCard(doc, templateConfig, templateDataUrl, qrDataUrl, x, y) {
   doc.addImage(
     templateDataUrl,
     'JPEG',
@@ -102,7 +98,7 @@ function drawTicketCard(doc, ticket, templateConfig, templateDataUrl, qrDataUrl,
     'FAST'
   );
 
-  // Right-side white QR box with thin gold border above the gold plaque
+  // Right-side white QR box with thin gold border above the blank gold plaque
   const qrBoxSize = TICKET_WIDTH * QR_W_RATIO;
   const qrBoxX = x + TICKET_WIDTH * QR_X_RATIO;
   const qrBoxY = y + TICKET_HEIGHT * QR_Y_RATIO;
@@ -122,17 +118,6 @@ function drawTicketCard(doc, ticket, templateConfig, templateDataUrl, qrDataUrl,
     qrBoxSize - inset * 2,
     undefined,
     'FAST'
-  );
-
-  // Ticket code centered inside the bottom-right gold plaque
-  doc.setFont('courier', 'bold');
-  doc.setFontSize(6.6);
-  doc.setTextColor(17, 19, 21);
-  doc.text(
-    ticket.ticket_number,
-    x + TICKET_WIDTH * CODE_CENTER_X_RATIO,
-    y + TICKET_HEIGHT * CODE_BASELINE_Y_RATIO,
-    { align: 'center' }
   );
 }
 
@@ -197,7 +182,7 @@ export async function generateTicketsPdf(tickets, { fileName, onProgress } = {})
     const qrDataUrl = await generateQrDataUrl(ticket.qr_token, { width: 260 });
     const y = PAGE_MARGIN_Y + slotOnPage * (TICKET_HEIGHT + TICKET_GAP_Y);
 
-    drawTicketCard(doc, ticket, cfg, templateDataUrl, qrDataUrl, PAGE_MARGIN_X, y);
+    drawTicketCard(doc, cfg, templateDataUrl, qrDataUrl, PAGE_MARGIN_X, y);
 
     if (onProgress && (index % 10 === 0 || index === total - 1)) {
       onProgress({
